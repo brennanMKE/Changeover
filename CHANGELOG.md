@@ -5,6 +5,19 @@ section under `## X.Y.Z` into the Sparkle release notes and into
 `website/changelog.html`, so the wording here is what users read in the update
 dialog.
 
+## 0.1.3
+
+Discs with more than one film, extras filed with their film, and a command line for agents.
+
+- **A disc holding several films imports all of them.** Changeover now recognises a double feature, names each film separately, matches each to the right title by runtime and chapter structure, and rips them one after another. A film you already have in Plex is skipped without blocking the others, and you can leave any film out.
+- **Two cuts of one film import as editions.** A disc with a theatrical cut and a special edition can bring in both. They go into the film's one folder under different names, so Plex shows them as editions of one movie.
+- **Extras go in with their film.** Featurettes, deleted scenes, trailers and other bonus material are filed in the film's own folder, in the folders Plex expects. A bonus disc can add its extras to a film that is already in your library without touching the film itself.
+- **Better at working out what a disc is.** It reads the disc's menus when the label is only a stock number, combines several readings of a damaged line, and accepts only what the disc's runtimes can confirm. When you tell it what a disc is, it takes your word for it.
+- **`changeoverctl`, a command line for scripts and agents.** It reads the app's state, watches it change, and can choose films and extras, start an import, cancel and eject. While an agent is connected, the window shows that it is in control and Changeover pauses its own automatic choices. Install it from Settings.
+- **Settings is split into three panes**, and it no longer crashes when it opens.
+- **A disc with nothing to import ejects itself and says why.** Every eject now gives its reason.
+- **Fixed:** an update check could interrupt a rip. Sparkle now checks once a day and never while a job is running.
+
 ## 0.1.2
 
 The evidence stays on screen, and the notification stops guessing.
