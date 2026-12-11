@@ -27,6 +27,18 @@
 
     <main class="wrap prose">
         <h1>Changelog</h1>
+        <h2 id="v0-1-3">Changeover 0.1.3</h2>
+        <p>Discs with more than one film, extras filed with their film, and a command line for agents.</p>
+        <ul>
+            <li><strong>A disc holding several films imports all of them.</strong> Changeover now recognises a double feature, names each film separately, matches each to the right title by runtime and chapter structure, and rips them one after another. A film you already have in Plex is skipped without blocking the others, and you can leave any film out.</li>
+            <li><strong>Two cuts of one film import as editions.</strong> A disc with a theatrical cut and a special edition can bring in both. They go into the film's one folder under different names, so Plex shows them as editions of one movie.</li>
+            <li><strong>Extras go in with their film.</strong> Featurettes, deleted scenes, trailers and other bonus material are filed in the film's own folder, in the folders Plex expects. A bonus disc can add its extras to a film that is already in your library without touching the film itself.</li>
+            <li><strong>Better at working out what a disc is.</strong> It reads the disc's menus when the label is only a stock number, combines several readings of a damaged line, and accepts only what the disc's runtimes can confirm. When you tell it what a disc is, it takes your word for it.</li>
+            <li><strong>`changeoverctl`, a command line for scripts and agents.</strong> It reads the app's state, watches it change, and can choose films and extras, start an import, cancel and eject. While an agent is connected, the window shows that it is in control and Changeover pauses its own automatic choices. Install it from Settings.</li>
+            <li><strong>Settings is split into three panes</strong>, and it no longer crashes when it opens.</li>
+            <li><strong>A disc with nothing to import ejects itself and says why.</strong> Every eject now gives its reason.</li>
+            <li><strong>Fixed:</strong> an update check could interrupt a rip. Sparkle now checks once a day and never while a job is running.</li>
+        </ul>
         <h2 id="v0-1-2">Changeover 0.1.2</h2>
         <p>The evidence stays on screen, and the notification stops guessing.</p>
         <ul>

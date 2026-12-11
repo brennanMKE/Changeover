@@ -7,6 +7,16 @@
     <language>en</language>
     <!-- ITEMS: scripts/update-website.sh adds each release here, newest first. Don't edit by hand. -->
     <item>
+      <title>0.1.3</title>
+      <pubDate>Fri, 11 Dec 2026 22:08:32 +0000</pubDate>
+      <sparkle:version>20261211220335</sparkle:version>
+      <sparkle:shortVersionString>0.1.3</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>26.2</sparkle:minimumSystemVersion>
+      <sparkle:releaseNotesLink>https://changeover.sstools.co/changelog.html#v0-1-3</sparkle:releaseNotesLink>
+      <description><![CDATA[<p>Discs with more than one film, extras filed with their film, and a command line for agents.</p><ul><li><b>A disc holding several films imports all of them.</b> Changeover now recognises a double feature, names each film separately, matches each to the right title by runtime and chapter structure, and rips them one after another. A film you already have in Plex is skipped without blocking the others, and you can leave any film out.</li><li><b>Two cuts of one film import as editions.</b> A disc with a theatrical cut and a special edition can bring in both. They go into the film's one folder under different names, so Plex shows them as editions of one movie.</li><li><b>Extras go in with their film.</b> Featurettes, deleted scenes, trailers and other bonus material are filed in the film's own folder, in the folders Plex expects. A bonus disc can add its extras to a film that is already in your library without touching the film itself.</li><li><b>Better at working out what a disc is.</b> It reads the disc's menus when the label is only a stock number, combines several readings of a damaged line, and accepts only what the disc's runtimes can confirm. When you tell it what a disc is, it takes your word for it.</li><li><b><code>changeoverctl</code>, a command line for scripts and agents.</b> It reads the app's state, watches it change, and can choose films and extras, start an import, cancel and eject. While an agent is connected, the window shows that it is in control and Changeover pauses its own automatic choices. Install it from Settings.</li><li><b>Settings is split into three panes</b>, and it no longer crashes when it opens.</li><li><b>A disc with nothing to import ejects itself and says why.</b> Every eject now gives its reason.</li><li><b>Fixed:</b> an update check could interrupt a rip. Sparkle now checks once a day and never while a job is running.</li></ul>]]></description>
+      <enclosure url="https://changeover.sstools.co/downloads/Changeover-0.1.3.dmg" length="8834615" type="application/octet-stream" sparkle:edSignature="Gy/r7CRc4PFwhVdv8p10vYJOjJ5SzlsL1xn/lHD4xi+ucT9o/bfC8JTxmVMBjHkxpjZnaKHA/1l13VNL7UMOBw=="/>
+    </item>
+    <item>
       <title>0.1.2</title>
       <pubDate>Sat, 26 Sep 2026 05:38:36 +0000</pubDate>
       <sparkle:version>20260926053711</sparkle:version>
