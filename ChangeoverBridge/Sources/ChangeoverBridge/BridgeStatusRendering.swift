@@ -53,6 +53,7 @@ extension BridgeStatus {
         if let seconds = scan.featureDurationSeconds {
             scanDetail += ", \(seconds / 60) min"
         }
+        if let selected = scan.selectedTitleIndex { scanDetail += ", current title \(selected)" }
         if let failure = scan.failure { scanDetail += " — \(failure)" }
         rows.append(("scan", scanDetail))
         if !scan.warnings.isEmpty {
@@ -74,6 +75,20 @@ extension BridgeStatus {
             rows.append(("in library", film.libraryStatus))
         } else {
             rows.append(("film", "not identified"))
+        }
+
+        // #0250 — one line per planned film, shown when there is more than one
+        // (a single film is already the rows above). On two cuts of one film
+        // the lines differ only in the file name, which is the point.
+        if let films, films.count >= 2 {
+            for film in films {
+                let marker = film.active ? "*" : " "
+                rows.append((
+                    "planned film",
+                    "\(marker) title \(film.featureTitle) [\(film.state)] → "
+                        + "\(film.folderName)/\(film.fileName)"
+                ))
+            }
         }
 
         if let job {

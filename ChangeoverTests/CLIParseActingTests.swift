@@ -286,6 +286,62 @@ import Testing
     @Test func theHelpIndexAndTheParserAgreeOnTheVerbs() {
         #expect(Set(HelpText.all.map(\.name)) == Set(CLIParse.verbs))
     }
+
+    // MARK: - select --edition (#0250)
+
+    @Test func selectCarriesAnEdition() throws {
+        guard case .select(let select) = try command(
+            "select", "--movie", "280", "--feature-title", "1", "--edition", "Special Edition")
+        else { Issue.record("not a select"); return }
+        #expect(select.request.edition == "Special Edition")
+        #expect(select.request.featureTitle == 1)
+    }
+
+    @Test func noEditionMeansTheOrdinaryRelease() throws {
+        guard case .select(let select) = try command("select", "--feature-title", "2", "--no-edition")
+        else { Issue.record("not a select"); return }
+        #expect(select.request.edition == "", "empty is the explicit 'no edition'")
+    }
+
+    @Test func anEditionAloneIsASelection() throws {
+        // Not "select needs something to select".
+        guard case .select = try command("select", "--edition", "Director's Cut") else {
+            Issue.record("not a select"); return
+        }
+    }
+
+    @Test func editionAndNoEditionContradict() {
+        guard case .failure(let error) = parse("select", "--edition", "X", "--no-edition") else {
+            Issue.record("accepted both"); return
+        }
+        #expect(error.message.contains("contradict"))
+    }
+
+    @Test func anEmptyEditionPointsAtNoEdition() {
+        guard case .failure(let error) = parse("select", "--movie", "280", "--edition", "") else {
+            Issue.record("accepted an empty edition"); return
+        }
+        #expect(error.hint?.contains("--no-edition") == true)
+    }
+
+    @Test func editionBelongsToSelectOnly() {
+        guard case .failure(let error) = parse("import", "--disc", "D", "--edition", "X") else {
+            Issue.record("accepted --edition on import"); return
+        }
+        #expect(error.message.contains("--edition does not apply to import"))
+        guard case .failure(let other) = parse("eject", "--no-edition") else {
+            Issue.record("accepted --no-edition on eject"); return
+        }
+        #expect(other.message.contains("--no-edition does not apply to eject"))
+    }
+
+    @Test func helpForSelectDocumentsTheEditionFlags() throws {
+        let text = HelpText.select
+        #expect(text.usage.contains("--edition"))
+        #expect(text.options.contains { $0.flag.hasPrefix("--edition") })
+        #expect(text.options.contains { $0.flag == "--no-edition" })
+        #expect(text.discussion.contains("{edition-"))
+    }
 }
 
 // MARK: - The new exit codes

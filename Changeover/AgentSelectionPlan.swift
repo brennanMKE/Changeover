@@ -50,6 +50,8 @@ nonisolated enum AgentSelectionPlan {
         let extras: [ResolvedExtra]
         /// #0202 — leave a film already in Plex alone and take only the extras.
         let extrasOnly: Bool
+        /// #0250 — the edition asked for: `nil` untouched, `""` none, else the name.
+        let edition: String?
     }
 
     nonisolated enum Decision: Equatable, Sendable {
@@ -73,12 +75,24 @@ nonisolated enum AgentSelectionPlan {
     ///   - isConfigured: `AppSettings.isConfigured`. Nothing works before that, and
     ///     saying so is more useful than a TMDB search that fails for a reason an
     ///     agent cannot see.
+    ///   - featureSelection, discEdition, currentTitleIndex: #0250 — the state a
+    ///     refusal can be decided from without touching anything. A refused
+    ///     `select` must leave the selection exactly as it was, and the refusals
+    ///     that need no I/O (a title that is not a feature, an unknown skip, an
+    ///     extra that is the current feature, one film twice with one edition)
+    ///     used to be discovered half way through applying, after
+    ///     `jobs.selectTitle` had already moved the Start gate. They are decided
+    ///     here from plain values instead. The defaults are for the tests that
+    ///     predate them; production passes all three.
     static func decide(
         request: SelectionRequest,
         mountedInsertionID: String?,
         scannedTitleIndices: [Int],
         isRunning: Bool,
-        isConfigured: Bool
+        isConfigured: Bool,
+        featureSelection: FeatureSelection = FeatureSelection(),
+        discEdition: String? = nil,
+        currentTitleIndex: Int? = nil
     ) -> Decision {
         guard isConfigured else {
             return .refuse(
@@ -160,6 +174,16 @@ nonisolated enum AgentSelectionPlan {
             )
         }
 
+        // #0250 — an edition names the cut of a file, and an extras-only import
+        // encodes no film.
+        if request.extrasOnly, request.edition != nil {
+            return .refuse(
+                outcome: ActionOutcome.refusedUnknownTitle,
+                reason: "--edition and --extras-only contradict each other. --extras-only "
+                    + "encodes no film, so there is no file for an edition to name."
+            )
+        }
+
         let known = Set(scannedTitleIndices)
 
         if let feature = request.featureTitle, !known.contains(feature) {
@@ -167,6 +191,78 @@ nonisolated enum AgentSelectionPlan {
                 outcome: ActionOutcome.refusedUnknownTitle,
                 reason: unknownTitleReason(feature, known: scannedTitleIndices)
             )
+        }
+
+        let isMulti = featureSelection.isMultiFeature
+        // The feature this call is about, once it is applied: the one it names,
+        // else the one already current.
+        let target = request.featureTitle ?? currentTitleIndex
+
+        // #0245 — a skip of a title that is not a feature is refused rather than
+        // ignored, and now *before* anything is applied, so the skips that would
+        // have been valid are not left half done.
+        let unknownSkips = (request.skipFeatures + request.unskipFeatures)
+            .filter { !featureSelection.features.contains($0) }
+        if !unknownSkips.isEmpty {
+            let names = unknownSkips.map(String.init).joined(separator: ", ")
+            let features = featureSelection.features.map(String.init).joined(separator: ", ")
+            return .refuse(
+                outcome: ActionOutcome.refusedUnknownTitle,
+                reason: "title(s) \(names) are not features on this disc. "
+                    + "The features are \(features.isEmpty ? "none — this disc holds one film" : features). "
+                    + "Nothing was skipped."
+            )
+        }
+
+        // #0250 — on a disc holding several films a film and an edition both
+        // belong to ONE feature, and it has to be one the disc has.
+        if isMulti, !request.extrasOnly, request.movieID != nil || request.edition != nil {
+            guard let target, featureSelection.features.contains(target) else {
+                if request.featureTitle == nil {
+                    return .refuse(
+                        outcome: ActionOutcome.refusedUnknownTitle,
+                        reason: "this disc holds several films, so a film or an edition has to name "
+                            + "its feature with --feature-title. The features are "
+                            + featureSelection.features.map(String.init).joined(separator: ", ")
+                            + "."
+                    )
+                }
+                return .refuse(
+                    outcome: ActionOutcome.refusedUnknownTitle,
+                    reason: "title \(target.map(String.init) ?? "?") is not one of this disc's features. "
+                        + "`status --json` lists them under flow; name one of those with "
+                        + "--feature-title."
+                )
+            }
+            if let movieID = request.movieID {
+                // #0172, keyed on the file (#0250): refused only when another
+                // feature holds this film with the SAME edition.
+                if let clash = featureSelection.rejection(
+                    ifChoosing: movieID, for: target,
+                    edition: request.edition, discEdition: discEdition) {
+                    return .refuse(
+                        outcome: ActionOutcome.refusedMovieNotFound,
+                        reason: duplicateFilmReason(movieID: movieID, clash: clash)
+                    )
+                }
+            } else if let edition = request.edition {
+                guard let held = featureSelection.movieID(for: target) else {
+                    return .refuse(
+                        outcome: ActionOutcome.refusedMovieNotFound,
+                        reason: "title \(target) has no film yet, so there is nothing for "
+                            + "an edition to be the edition of. Name the film in the same call "
+                            + "with --movie."
+                    )
+                }
+                if let clash = featureSelection.rejection(
+                    ifChoosing: held, for: target,
+                    edition: edition, discEdition: discEdition) {
+                    return .refuse(
+                        outcome: ActionOutcome.refusedMovieNotFound,
+                        reason: duplicateFilmReason(movieID: held, clash: clash)
+                    )
+                }
+            }
         }
 
         var resolved: [ResolvedExtra] = []
@@ -187,6 +283,17 @@ nonisolated enum AgentSelectionPlan {
                 return .refuse(
                     outcome: ActionOutcome.refusedUnknownTitle,
                     reason: "title \(feature) cannot be both the feature and one of its own extras."
+                )
+            }
+            // #0250 — and the feature that is current when the request names
+            // none, which is what the post-apply check used to catch too late.
+            if !request.extrasOnly, request.featureTitle == nil,
+               let current = currentTitleIndex, extra.titleIndex == current {
+                return .refuse(
+                    outcome: ActionOutcome.refusedUnknownTitle,
+                    reason: "title \(extra.titleIndex) is already the feature, so it cannot also "
+                        + "be one of its own extras. Name a different feature first if that is "
+                        + "what you meant."
                 )
             }
 
@@ -211,12 +318,23 @@ nonisolated enum AgentSelectionPlan {
                 movieID: request.movieID,
                 query: request.query,
                 extras: resolved,
-                extrasOnly: request.extrasOnly
+                extrasOnly: request.extrasOnly,
+                edition: request.edition
             )
         )
     }
 
     // MARK: - The sentences
+
+    /// #0250 — one film on two features with one edition.
+    static func duplicateFilmReason(movieID: Int, clash: FeatureSelection.Rejection) -> String {
+        "tmdb-\(movieID) is already chosen for title \(clash.heldBy) with the same edition"
+            + "\(clash.edition.map { " (\($0))" } ?? " (none)")"
+            + ", so both would be written to the same file. #0172 refuses to move a film between "
+            + "features rather than stealing it. Two cuts of one film are allowed when their "
+            + "editions differ: give one of them `--edition \"<name>\"`, or clear the other "
+            + "feature first if that is what you meant."
+    }
 
     /// Names both tokens, because the useful question for an agent is "is this the
     /// disc I was told about" and it cannot answer that from a refusal that only

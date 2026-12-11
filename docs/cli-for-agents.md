@@ -133,6 +133,50 @@ connection-accept time (`SecCodeCopyGuestWithAttributes` against a
 development build satisfies no requirement, and a refusal at accept time is
 silent, which is the worst failure shape this transport has.
 
+### Two cuts of one film on one disc (#0250)
+
+Some discs hold two editions of one film: the Terminator 2 Extreme DVD has the
+Special Edition as title 1 and the theatrical cut as title 2, both `tmdb-280`.
+Plex wants both in one folder, told apart by an `{edition-…}` tag on the file:
+
+```sh
+"$C" select --disc "$D" --session "$S" --movie 280 --query "Terminator 2" \
+    --feature-title 1 --edition "Special Edition"
+"$C" select --disc "$D" --session "$S" --movie 280 --query "Terminator 2" \
+    --feature-title 2
+"$C" import --disc "$D" --session "$S" --confirm
+# Movies/Terminator 2- Judgment Day (1991) {tmdb-280}/
+#   Terminator 2- Judgment Day (1991) {edition-Special Edition}.mp4   (title 1)
+#   Terminator 2- Judgment Day (1991).mp4                              (title 2)
+```
+
+- `--edition <name>` is the cut this file is; `--no-edition` says "the ordinary
+  release" even when the volume label seeded an edition. They contradict each
+  other, `--edition ""` is a usage error pointing at `--no-edition`, and neither
+  goes with `--extras-only` (no file is encoded) or any verb but `select`.
+- On a disc holding several films the edition belongs to the feature the call
+  names with `--feature-title` (or the one already current). With no `--movie`,
+  `select --feature-title 2 --edition "Theatrical Cut"` renames a feature that
+  already has its film. On a one-film disc it is the disc's edition.
+- #0172's "one film, one feature" rule is keyed on the **file**: the same film
+  on two features is refused only when both would be written to the same file
+  name (same edition, compared ignoring case and punctuation). The refusal says
+  to give one of them `--edition`.
+- A film in Plex is judged per edition: a folder holding only the Special
+  Edition does not make the plain cut read as "already in Plex", and the other
+  way round.
+- The disc's shared extras (`--extra`) are encoded for the **first** cut only;
+  the second would re-encode them into the same folder.
+- `status --json` reports `films[]` (one per planned feature: `featureTitle`,
+  `edition`, `folderName`, `fileName`, `libraryStatus`, `active`, `state`) and
+  `scan.selectedTitleIndex` (the current feature title).
+- **A refused `select` changes nothing.** The refusals that need no I/O (a
+  feature the disc does not have, an unknown `--skip`, an extra that is the
+  current feature, the same film twice with one edition, a film that cannot be
+  found) are all decided before the current title, the choices or the extras are
+  touched. The one exception is `--extras-only`, whose "is the film folder in
+  Plex" check still runs after the selection is applied.
+
 ### Adding extras to a film already in Plex
 
 The common second pass, and the user's own words for it: *"We already imported

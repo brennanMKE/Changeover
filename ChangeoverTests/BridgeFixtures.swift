@@ -147,6 +147,7 @@ enum BridgeFixtures {
         flow: FlowStatus? = nil,
         scan: ScanStatus? = nil,
         film: FilmStatus? = nil,
+        films: [PlannedFilmStatus]? = nil,
         job: JobStatus? = nil,
         /// #0243 — a job that ended and was replaced before the next snapshot.
         lastFinished: JobStatus? = nil,
@@ -159,6 +160,7 @@ enum BridgeFixtures {
             flow: flow ?? Self.flow(),
             scan: scan ?? Self.scan(),
             film: film,
+            films: films,
             job: job,
             lastFinished: lastFinished,
             start: start ?? Self.start(),

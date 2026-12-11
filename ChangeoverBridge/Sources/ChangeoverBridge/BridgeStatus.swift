@@ -39,6 +39,14 @@ public struct BridgeStatus: Codable, Sendable, Equatable {
     public var flow: FlowStatus
     public var scan: ScanStatus
     public var film: FilmStatus?
+    /// #0250 — every film the plan would import, one per feature title.
+    ///
+    /// `film` is the single mirrored selection (the *current* feature's), which
+    /// is all an agent could see before, so on a disc holding two cuts of one
+    /// film it could not read back what its second `select` had done. `nil`
+    /// when nothing is planned; decoded with `decodeIfPresent` semantics (an
+    /// optional in a synthesised `Codable`) so an older snapshot still reads.
+    public var films: [PlannedFilmStatus]?
     public var job: JobStatus?
     /// #0243 — the most recently finished job, when it is not `job`.
     ///
@@ -67,12 +75,14 @@ public struct BridgeStatus: Codable, Sendable, Equatable {
         flow: FlowStatus,
         scan: ScanStatus,
         film: FilmStatus? = nil,
+        films: [PlannedFilmStatus]? = nil,
         job: JobStatus? = nil,
         lastFinished: JobStatus? = nil,
         start: StartStatus,
         automation: AutomationStatus,
         library: LibraryStatus
     ) {
+        self.films = films
         self.app = app
         self.disc = disc
         self.flow = flow
@@ -267,6 +277,12 @@ public struct ScanStatus: Codable, Sendable, Equatable {
     /// one.
     public var mainFeatureIndex: Int?
     public var featureDurationSeconds: Int?
+    /// #0250 — the title the app is currently treating as the feature: the one
+    /// `select --feature-title` last settled on, or the one a click did. On a
+    /// disc with several features this is the *current* one, not the main
+    /// feature `mainFeatureIndex` reports. A refused select must leave it where
+    /// it was, and this is how an agent checks that it did.
+    public var selectedTitleIndex: Int?
     public var warnings: [String]
     /// The `DiscScanner.Failure`, rendered, when `state == "failed"`.
     public var failure: String?
@@ -285,10 +301,12 @@ public struct ScanStatus: Codable, Sendable, Equatable {
         titleCount: Int? = nil,
         mainFeatureIndex: Int? = nil,
         featureDurationSeconds: Int? = nil,
+        selectedTitleIndex: Int? = nil,
         warnings: [String] = [],
         failure: String? = nil,
         menuState: String = State.idle
     ) {
+        self.selectedTitleIndex = selectedTitleIndex
         self.state = state
         self.titleCount = titleCount
         self.mainFeatureIndex = mainFeatureIndex
@@ -378,6 +396,61 @@ public struct FilmStatus: Codable, Sendable, Equatable {
     /// check completing does not read as the app changing its mind about which
     /// film this is.
     public var identity: String { "\(tmdbID)|\(title)|\(year)|\(edition ?? "")" }
+}
+
+/// #0250 — one film of the plan, with the feature title it comes from.
+///
+/// `FilmStatus` describes the one film the window has in front of it. This is
+/// the list: on a disc of two cuts of one film both entries share a `tmdbID`
+/// and a `folderName` and differ in `edition` and `fileName`, which is exactly
+/// what an agent needs to see to know that its two `select` calls produced two
+/// files and not one.
+public struct PlannedFilmStatus: Codable, Sendable, Equatable {
+    /// The `state` of a film the user (or an agent) left out of the plan.
+    public static let skippedState = "skipped"
+    /// The disc title index this film is encoded from.
+    public var featureTitle: Int
+    public var durationSeconds: Int?
+    public var title: String
+    public var year: String
+    public var tmdbID: String
+    public var edition: String?
+    public var folderName: String
+    public var fileName: String
+    /// `idle`, `checking`, `absent`, `present`, `unreachable` — this film's own
+    /// library answer, narrowed to its edition.
+    public var libraryStatus: String
+    /// Whether it is the current feature (`scan.selectedTitleIndex`).
+    public var active: Bool
+    /// `waiting` before a plan runs, then `running`, `done`, `failed` or
+    /// `skipped` from the plan itself.
+    public var state: String
+
+    public init(
+        featureTitle: Int,
+        durationSeconds: Int? = nil,
+        title: String,
+        year: String,
+        tmdbID: String,
+        edition: String? = nil,
+        folderName: String,
+        fileName: String,
+        libraryStatus: String = "idle",
+        active: Bool = false,
+        state: String = "waiting"
+    ) {
+        self.featureTitle = featureTitle
+        self.durationSeconds = durationSeconds
+        self.title = title
+        self.year = year
+        self.tmdbID = tmdbID
+        self.edition = edition
+        self.folderName = folderName
+        self.fileName = fileName
+        self.libraryStatus = libraryStatus
+        self.active = active
+        self.state = state
+    }
 }
 
 // MARK: - Job

@@ -181,4 +181,38 @@ struct BridgeMessageTests {
         let directors = BridgeFixtures.film(edition: "Director's Cut")
         #expect(theatrical.identity != directors.identity)
     }
+
+    // MARK: - #0250
+
+    @Test func aSelectionRequestCarriesItsEditionRoundTrip() throws {
+        let request = SelectionRequest(movieID: 280, featureTitle: 1, edition: "Special Edition")
+        let decoded = try JSONDecoder().decode(
+            SelectionRequest.self, from: JSONEncoder().encode(request))
+        #expect(decoded == request)
+        #expect(!SelectionRequest(edition: "").isEmpty, "an explicit no-edition is a request")
+    }
+
+    /// An older CLI sends no `edition` at all.
+    @Test func aSelectionRequestWithoutAnEditionStillDecodes() throws {
+        let json = #"{"extras":[],"extrasOnly":false,"skipFeatures":[],"unskipFeatures":[],"movieID":280}"#
+        let decoded = try JSONDecoder().decode(SelectionRequest.self, from: Data(json.utf8))
+        #expect(decoded.edition == nil)
+        #expect(decoded.movieID == 280)
+    }
+
+    @Test func plannedFilmsSurviveARoundTripAndOldSnapshotsStillDecode() throws {
+        let film = PlannedFilmStatus(
+            featureTitle: 2, title: "T2", year: "1991", tmdbID: "280", edition: nil,
+            folderName: "F", fileName: "T2.mp4", active: true)
+        let original = BridgeFixtures.status(
+            disc: BridgeFixtures.disc(),
+            scan: ScanStatus(state: "scanned", selectedTitleIndex: 2),
+            films: [film])
+        let decoded = try #require(BridgeStatus.bridgeDecoded(from: original.bridgeEncoded()))
+        #expect(decoded.films == [film])
+        #expect(decoded.scan.selectedTitleIndex == 2)
+
+        let plain = BridgeFixtures.status()
+        #expect(BridgeStatus.bridgeDecoded(from: plain.bridgeEncoded())?.films == nil)
+    }
 }

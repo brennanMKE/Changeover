@@ -390,10 +390,13 @@ struct ChooseMovieStepView: View {
                 WordingText(
                     wording: Wording(
                         plain: "\(name) is already Movie \(position) of this disc. "
-                            + "Two features are two different films — pick a different one, "
-                            + "or change Movie \(position) first.",
-                        detail: "Refused: movie id \(rejection.movieID) is already assigned to "
-                            + "feature \(rejection.heldBy)."),
+                            + "It would be written to the same file name as Movie \(position), "
+                            + "so pick a different film, or change Movie \(position) first. "
+                            + "(Two cuts of one film need different editions, which "
+                            + "`changeoverctl select --edition` can name per feature.)",
+                        detail: "Refused: movie id \(rejection.movieID) is already chosen for "
+                            + "feature \(rejection.heldBy) with the same edition"
+                            + "\(rejection.edition.map { " (\($0))" } ?? "")."),
                     font: .caption,
                     tint: .orange)
                 Spacer(minLength: 0)

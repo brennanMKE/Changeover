@@ -65,6 +65,14 @@ public enum BridgeStatusDiff {
         }
     }
 
+    /// What makes two plans "the same plan" to the event feed.
+    static func planIdentity(_ films: [PlannedFilmStatus]?) -> [String] {
+        (films ?? []).map {
+            "\($0.featureTitle)|\($0.tmdbID)|\($0.edition ?? "")|\($0.fileName)"
+                + "|\($0.state == PlannedFilmStatus.skippedState)"
+        }
+    }
+
     /// The events implied by moving from `old` to `new`.
     ///
     /// `old == nil` means this is the first snapshot of a session, which emits
@@ -167,6 +175,32 @@ public enum BridgeStatusDiff {
                     )
                 )
             }
+        }
+
+        // 3b. #0250 — the plan, when it holds more than one film. A single film
+        //     is already `film`'s event; this is for the disc whose second
+        //     `select` changed which files will be written without changing the
+        //     film the window is showing. Compared on identity only (feature,
+        //     film, edition, file, skipped) so a library check or a job moving
+        //     from waiting to running is not a plan change.
+        if !discChanged,
+           (old.films?.count ?? 0) >= 2 || (new.films?.count ?? 0) >= 2,
+           BridgeStatusDiff.planIdentity(old.films) != BridgeStatusDiff.planIdentity(new.films) {
+            let lines = (new.films ?? []).map {
+                "title \($0.featureTitle) → \($0.fileName)\($0.state == PlannedFilmStatus.skippedState ? " (skipped)" : "")"
+            }
+            drafts.append(
+                EventDraft(
+                    kind: BridgeEvent.Kind.identificationSettled,
+                    summary: lines.isEmpty
+                        ? "no films are planned for this disc any more"
+                        : "planned films: " + lines.joined(separator: "; "),
+                    disc: new.disc,
+                    film: new.film,
+                    flow: new.flow,
+                    start: new.start
+                )
+            )
         }
 
         // 4. The job. A job that reached a terminal phase reports *finished*

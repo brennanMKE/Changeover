@@ -573,7 +573,7 @@ public enum HelpText {
         usage: "\(ServiceNames.cliName) select [--movie <tmdb-id>] [--query <term>] "
             + "[--feature-title <n>] [--extra <n> [--extra-kind <folder>] "
             + "[--extra-label <text>]]… [--extras-only] [--skip <n>] [--unskip <n>] "
-            + "[--disc <insertionID>] [--session <id>] [--json]",
+            + "[--edition <name> | --no-edition] [--disc <insertionID>] [--session <id>] [--json]",
         discussion: """
             --skip <title> leaves a film out of a multi-film disc: the CLI's \
             "Don\u{2019}t import this one". Before it, the only way to leave a film \
@@ -592,6 +592,33 @@ public enum HelpText {
 
             Skips apply after the film choices, so --movie and --skip in one call \
             mean what they read as: name these, leave that one out.
+
+            --edition <name> says which cut a file is: it is written into the file \
+            name as `Title (Year) {edition-<name>}.mp4`, and Plex keeps every cut of \
+            a film in one folder and tells them apart by it. --no-edition says the \
+            ordinary release, with no tag, even when the disc's volume label seeded \
+            an edition. On a disc holding several features the edition belongs to \
+            the feature the call names (--feature-title), or the feature already \
+            current; elsewhere it is the disc's own. Without either flag the \
+            edition is left as it was.
+
+            Two cuts of one film on one disc (title 1 the Special Edition, title 2 \
+            the theatrical cut) are two calls that name the SAME film for two \
+            features, then one import:
+
+              \(ServiceNames.cliName) select --movie 280 --query "Terminator 2" \
+            --feature-title 1 --edition "Special Edition" --disc <id>
+              \(ServiceNames.cliName) select --movie 280 --query "Terminator 2" \
+            --feature-title 2 --disc <id>
+              \(ServiceNames.cliName) import --disc <id> --confirm
+
+            Giving one film to two features is allowed only when their editions \
+            differ — otherwise both would be the same file, and the select is \
+            refused (#0172's guard, keyed on the file name rather than the film). \
+            A refused select changes nothing: the current feature and every \
+            earlier choice are exactly as they were. `status --json` reports each \
+            planned film under `films` (feature title, edition, file name) and the \
+            current feature under `scan.selectedTitleIndex`.
 
             Additive: name the film on one call and tick an extra on the next, the \
             way a person clicking the window does. An entirely empty select is a \
@@ -651,6 +678,16 @@ public enum HelpText {
             HelpPayload.OptionHelp(
                 flag: "--unskip <title>",
                 summary: "Put a skipped feature back into the plan."
+            ),
+            HelpPayload.OptionHelp(
+                flag: "--edition <name>",
+                summary: "The cut this file is, written as {edition-<name>}. Per feature on a "
+                    + "multi-film disc. Not with --extras-only."
+            ),
+            HelpPayload.OptionHelp(
+                flag: "--no-edition",
+                summary: "The ordinary release: no edition tag, whatever the volume label said. "
+                    + "Not with --edition."
             ),
 
             HelpPayload.OptionHelp(flag: "--movie <tmdb-id>", summary: "The film, by TMDB id."),

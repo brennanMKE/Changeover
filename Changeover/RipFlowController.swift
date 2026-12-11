@@ -94,11 +94,30 @@ final class RipFlowController {
     }
 
     var libraryCheckForThisEdition: LibraryCheck {
-        guard case .done(let tmdbID, .present(let entries)) = libraryCheck else { return libraryCheck }
-        let wanted = MovieMetadata.normalizedEdition(edition)
-        return LibraryMatch.holdsEdition(wanted, in: entries)
-            ? libraryCheck
-            : .done(tmdbID: tmdbID, .absent)
+        LibraryMatch.narrowed(libraryCheck, toEdition: activeEdition)
+    }
+
+    /// #0250 — the edition one feature's file will carry.
+    ///
+    /// `edition` (the window's one Edition field) is the **disc's** default;
+    /// on a disc holding several features each feature may override it, and an
+    /// absent override inherits it. A single-feature disc has only the default.
+    func edition(for feature: Int) -> String? {
+        guard featureSelection.isMultiFeature else {
+            return MovieMetadata.normalizedEdition(edition)
+        }
+        return featureSelection.effectiveEdition(for: feature, discEdition: edition)
+    }
+
+    /// #0250 — the edition of the film being acted on: the active feature's on
+    /// a multi-feature disc, the disc's otherwise. Every reader that used to
+    /// take `edition` to mean "this film's edition" reads this instead, so the
+    /// per-feature override cannot be bypassed by a caller that forgot it.
+    var activeEdition: String? {
+        guard featureSelection.isMultiFeature, let active = featureSelection.active else {
+            return MovieMetadata.normalizedEdition(edition)
+        }
+        return edition(for: active)
     }
 
     /// #0143 — the user's "Replace the Existing File", keyed on the movie
@@ -311,7 +330,8 @@ final class RipFlowController {
               let movie = featureSearchModels[feature]?.selectedMovie,
               movie.id == id
         else { return nil }
-        return "\(movie.title) (\(movie.yearText))"
+        // #0250 — with the edition, so two cuts of one film are two lines.
+        return metadata(for: movie, feature: feature).displayName
     }
 
     /// `search` is optional rather than defaulted to `MovieSearchViewModel()`
@@ -558,11 +578,16 @@ final class RipFlowController {
     ///     having chosen it, which is #0200's bug on a path #0200 did not touch.
     ///   - askedFor: the term the caller searched with, for the same reason
     ///     `select` takes one.
+    ///   - edition: #0250 — this feature's own edition: `nil` leaves it as it
+    ///     was, `""` records "explicitly the ordinary release", other text sets
+    ///     it. Written together with the choice or not at all.
     func selectFeature(movieID: Int?, feature: Int, jobs: JobController, settings: AppSettings,
-                       origin: SelectionOrigin = .user, askedFor: String? = nil) {
+                       origin: SelectionOrigin = .user, askedFor: String? = nil,
+                       edition featureEdition: String? = nil) {
         guard let model = featureSearchModels[feature] else { return }
         model.select(movieID: movieID, apiKey: settings.tmdbAPIKey)
-        featureSelection.choose(movieID: movieID, for: feature)
+        featureSelection.choose(movieID: movieID, for: feature,
+                                edition: featureEdition, discEdition: edition)
         // #0172 — a refused pick must not leave a tick on screen.
         //
         // `choose` declines a film that already belongs to another feature
@@ -603,6 +628,28 @@ final class RipFlowController {
             await self?.checkLibraryForFeature(feature, settings: settings)
             self?.evaluateAutoStart(jobs: jobs, settings: settings)
         }
+    }
+
+    /// #0250 — change which cut one already-named feature is, without naming
+    /// its film again. `""` is "the ordinary release". Refused (and recorded in
+    /// `featureSelection.alreadyChosenElsewhere`) when it would make two features
+    /// write the same file.
+    /// - Returns: whether the edition was applied.
+    @discardableResult
+    func setFeatureEdition(_ featureEdition: String, feature: Int, jobs: JobController,
+                           settings: AppSettings, origin: SelectionOrigin = .user) -> Bool {
+        guard featureSelection.setEdition(featureEdition, for: feature, discEdition: edition) else {
+            return false
+        }
+        // Library answers are by tmdb id and narrowed to an edition at read
+        // time (`libraryStatus(for:)`), so nothing is cleared: the same answer
+        // simply reads differently now.
+        if featureSelection.movieID(for: feature) != nil {
+            featureSelection.makeActive(feature)
+            applyActiveFeature(jobs: jobs, settings: settings, origin: origin)
+        }
+        evaluateAutoStart(jobs: jobs, settings: settings)
+        return true
     }
 
     /// #0167 — fill one search box per film, assigned by runtime.
@@ -948,8 +995,13 @@ final class RipFlowController {
 
     private func extraTitleIndices(forFilm film: Int, jobs: JobController) -> [Int] {
         guard featureSelection.isMultiFeature else { return jobs.selectedExtraTitleIndices.sorted() }
-        return jobs.selectedExtraTitleIndices
-            .subtracting(featureSelection.features)
+        // #0250 — two cuts of one film share a folder, so the disc's shared
+        // extras go to the FIRST cut only. Handed to both, the second job would
+        // re-encode every one of them into the same paths.
+        let shared = featureSelection.sharesFolderWithEarlierFeature(film)
+            ? []
+            : jobs.selectedExtraTitleIndices.subtracting(featureSelection.features)
+        return shared
             .union(featureSelection.bonusFeatures(of: film))
             .sorted()
     }
@@ -1355,10 +1407,26 @@ final class RipFlowController {
     private(set) var featureLibraryChecks: [Int: LibraryCheck] = [:]
 
     /// This feature's answer, as something the block can render.
+    ///
+    /// #0250 — narrowed to the feature's own edition. The probe is by tmdb id,
+    /// so once the Special Edition of a film is filed, the plain cut of the same
+    /// film on the same disc would read `present` and be dropped as "already in
+    /// Plex". This is the one read every consumer goes through
+    /// (`importableFeatureCount`, `skipFilmsAlreadyInPlex`, `featureLibraryStates`,
+    /// the gate's choices), so narrowing here covers them all.
     func libraryStatus(for feature: Int) -> FeatureLibraryStatus.State {
         FeatureLibraryStatus.state(
-            from: featureLibraryChecks[feature] ?? .idle,
+            from: narrowedLibraryCheck(for: feature),
             hasFilm: featureSelection.movieID(for: feature) != nil)
+    }
+
+    /// This feature's raw library answer, narrowed to its own edition. The
+    /// status projection reads this too, so what `status` reports is what the
+    /// plan acts on.
+    func narrowedLibraryCheck(for feature: Int) -> LibraryCheck {
+        guard featureSelection.isMultiFeature else { return libraryCheckForThisEdition }
+        return LibraryMatch.narrowed(featureLibraryChecks[feature] ?? .idle,
+                                     toEdition: edition(for: feature))
     }
 
     /// Every feature's answer, in disc order — what the all-features notice
@@ -1454,7 +1522,7 @@ final class RipFlowController {
               let first = entries.first,
               let movieID = Int(tmdbID),
               let movie = search.selectedMovie,
-              entries.contains(where: { $0.folderName == metadata(for: movie).folderName })
+              entries.contains(where: { $0.folderName == MovieMetadata(from: movie, selectionDisc: selectionDisc).folderName })
         else { return }
         extrasOnlyAcknowledgement = ExtrasOnlyAcknowledgement(movieID: movieID, folderPath: first.folderPath)
         replaceAcknowledgement = nil
@@ -2403,8 +2471,9 @@ final class RipFlowController {
                 // and friends. `nil` is the ordinary release, which is what
                 // an untagged filename means to Plex.
                 // The field, not the label: it was seeded from the label
-                // and may since have been corrected.
-                edition: edition
+                // and may since have been corrected. #0250 — and the active
+                // feature's own override on a multi-feature disc.
+                edition: activeEdition
             )
         )
     }
@@ -2922,7 +2991,7 @@ final class RipFlowController {
         // ejected disc reported "Get Hard (2015)" twice, for a disc holding
         // neither film. Same rule `RipRequest` follows — build from the entry
         // and nothing else.
-        let films = (built?.entries ?? []).map { "\($0.metadata.title) (\($0.metadata.year))" }
+        let films = (built?.entries ?? []).map { $0.metadata.displayName }
         let explanation = EjectExplanation(cause: .everyFilmAlreadyInPlex, films: films)
         unexplainedEjection = explanation
         jobs.logEvent(explanation.logLine)
@@ -2943,7 +3012,7 @@ final class RipFlowController {
                   selectedMovieID: selectedMovieID,
                   recommendedMovieID: recommendedMovieID,
                   acknowledgedReplace: replaceAcknowledgement != nil,
-                  edition: MovieMetadata.normalizedEdition(edition),
+                  edition: activeEdition,
                   // #0185 — a held film does not finish a disc that still has
                   // bonus material ticked on it.
                   hasImportableExtras: hasImportableExtras(jobs: jobs)
@@ -3009,7 +3078,7 @@ final class RipFlowController {
         guard identificationRecordedFor.insert(key).inserted else { return }
 
         let volumeName = disc.label
-        let metadata = MovieMetadata(from: movie, selectionDisc: selectionDisc, edition: edition)
+        let metadata = MovieMetadata(from: movie, selectionDisc: selectionDisc, edition: activeEdition)
         MenuArchive.writeNaming(
             root: settings.menuArchivePath,
             slug: MenuArchive.slug(discID: disc.discID, volumeName: volumeName),
@@ -3030,7 +3099,7 @@ final class RipFlowController {
                 recommendedTmdbID: recommendedMovieID.map(String.init),
                 selectedTitleIndex: jobs.selectedTitleIndex,
                 featureDurationSeconds: jobs.featureDurationSeconds,
-                edition: MovieMetadata.normalizedEdition(edition),
+                edition: activeEdition,
                 occasion: "identified"
             )
         )
@@ -3257,6 +3326,11 @@ final class RipFlowController {
         }
         if let disc = jobs.insertedDisc,
            var plan = DiscRipPlan.make(disc: disc, films: plannedFilms(jobs: jobs)) {
+            for refused in plannedFilmsAndRefusals(jobs: jobs).refused {
+                jobs.note("▶ Not importing title \(refused.feature) as "
+                    + "\(refused.metadata.displayName): it would be written to the same file as an "
+                    + "earlier title. Give one of them a different edition.")
+            }
             skipFilmsAlreadyInPlex(&plan, jobs: jobs)
             ripPlan = plan
             if plan.isFinished {
@@ -3295,10 +3369,57 @@ final class RipFlowController {
     /// **every** feature with a film against it — read from that feature's own
     /// search context, never from the mirrored singular selection, which only
     /// ever holds the active one.
-    private func plannedFilms(jobs: JobController) -> [(feature: Int, metadata: MovieMetadata)] {
+    ///
+    /// #0250 — `internal` (it was `private`) so the status projection reads this
+    /// very list rather than deriving a second one, and each entry carries the
+    /// edition of its own feature.
+    func plannedFilms(jobs: JobController) -> [(feature: Int, metadata: MovieMetadata)] {
+        plannedFilmsAndRefusals(jobs: jobs).kept
+    }
+
+    /// `plannedFilms` and the entries it refused.
+    ///
+    /// #0250 — the last line of defence for the one-file-one-film rule. The
+    /// choice itself refuses two features that would write the same file, but
+    /// the disc's default edition can still be edited *after* both were picked
+    /// (the window has one Edition field), which can make two entries
+    /// collide. The first keeps its place and the later one is refused rather
+    /// than planned: two jobs writing one path would have the second replace
+    /// the first.
+    func plannedFilmsAndRefusals(jobs: JobController)
+        -> (kept: [(feature: Int, metadata: MovieMetadata)],
+            refused: [(feature: Int, metadata: MovieMetadata)]) {
+        var kept: [(feature: Int, metadata: MovieMetadata)] = []
+        var refused: [(feature: Int, metadata: MovieMetadata)] = []
+        var seen = Set<String>()
+        for entry in plannedFilmCandidates(jobs: jobs) {
+            let path = entry.metadata.folderName + "/" + entry.metadata.fileName
+            if seen.insert(path).inserted {
+                kept.append(entry)
+            } else {
+                refused.append(entry)
+            }
+        }
+        return (kept, refused)
+    }
+
+    /// #0250 — the films the user (or an agent) has named and then left out,
+    /// for the status projection: they are not in the plan, and "skipped" is a
+    /// different fact from "nobody named it".
+    func skippedFilms(jobs: JobController) -> [(feature: Int, metadata: MovieMetadata)] {
+        guard featureSelection.isMultiFeature else { return [] }
+        return featureSelection.features.compactMap { feature in
+            guard featureSelection.skipped.contains(feature),
+                  let movie = featureSearchModels[feature]?.selectedMovie,
+                  featureSelection.movieID(for: feature) == movie.id else { return nil }
+            return (feature, metadata(for: movie, feature: feature))
+        }
+    }
+
+    private func plannedFilmCandidates(jobs: JobController) -> [(feature: Int, metadata: MovieMetadata)] {
         guard featureSelection.isMultiFeature else {
             guard let movie = search.selectedMovie, let feature = jobs.selectedTitleIndex else { return [] }
-            return [(feature, metadata(for: movie))]
+            return [(feature, metadata(for: movie, feature: feature))]
         }
         return featureSelection.features.compactMap { feature in
             // #0167 — a film the user said not to import never enters the
@@ -3312,15 +3433,16 @@ final class RipFlowController {
                   // model has not caught up with — the two are set together by
                   // `selectFeature` and the pick is the statement of intent.
                   featureSelection.movieID(for: feature) == movie.id else { return nil }
-            return (feature, metadata(for: movie))
+            return (feature, metadata(for: movie, feature: feature))
         }
     }
 
     /// One film, bound to the disc it was chosen for (#0034) and carrying the
-    /// edition the disc holds. The edition is a fact about the *disc*, so both
-    /// films on a double feature share it.
-    private func metadata(for movie: TMDBMovie) -> MovieMetadata {
-        MovieMetadata(from: movie, selectionDisc: selectionDisc, edition: edition)
+    /// edition of the feature it is encoded from. #0250 — the disc's edition is
+    /// only the *default*: on a multi-feature disc each feature may override it,
+    /// which is how two cuts of one film get two file names.
+    private func metadata(for movie: TMDBMovie, feature: Int) -> MovieMetadata {
+        MovieMetadata(from: movie, selectionDisc: selectionDisc, edition: edition(for: feature))
     }
 
     /// Take out of the plan the films Plex already has.

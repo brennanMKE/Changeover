@@ -184,7 +184,7 @@ struct ConfirmStepView: View {
     @ViewBuilder
     private var movieCard: some View {
         if let movie = flow.search.selectedMovie {
-            let meta = MovieMetadata(from: movie, edition: flow.edition)
+            let meta = MovieMetadata(from: movie, edition: flow.activeEdition)
             HStack(alignment: .top, spacing: 10) {
                 poster(for: movie)
                 VStack(alignment: .leading, spacing: 3) {

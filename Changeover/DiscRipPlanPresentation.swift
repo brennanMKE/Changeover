@@ -79,7 +79,7 @@ nonisolated enum DiscRipPlanPresentation {
         guard let plan = multiFilm(plan) else { return nil }
         let waiting = plan.waiting
         guard !waiting.isEmpty else { return nil }
-        let names = waiting.map(\.metadata.baseName)
+        let names = waiting.map(\.metadata.displayName)
         let plain = waiting.count == 1
             ? "Then \(names[0]), from this same disc."
             : "Then \(waiting.count) more films from this disc: \(PlainLanguage.andList(names))."
@@ -178,7 +178,7 @@ nonisolated enum DiscRipPlanPresentation {
             summary: discSummary(plan),
             rows: plan.entries.map { entry in
                 ReportRow(
-                    name: entry.metadata.baseName,
+                    name: entry.metadata.displayName,
                     status: rowStatus(entry),
                     tone: rowTone(entry.state))
             })
@@ -249,7 +249,7 @@ nonisolated enum DiscRipPlanPresentation {
         let waiting = plan.waiting
         if let next = waiting.first {
             return waiting.count == 1
-                ? "\(next.metadata.baseName) is next on this disc — leave it in."
+                ? "\(next.metadata.displayName) is next on this disc — leave it in."
                 : "\(waiting.count) more films to go on this disc — leave it in."
         }
         if plan.isRunning {
@@ -264,7 +264,7 @@ nonisolated enum DiscRipPlanPresentation {
     /// numbering and what became of each film. Never shown in the plain
     /// register — three films' worth of state is a table, not a sentence.
     private static func detailList(_ entries: [DiscRipPlan.Entry]) -> String {
-        entries.map { "\($0.metadata.baseName) (title \($0.feature)) \(detailState($0.state))" }
+        entries.map { "\($0.metadata.displayName) (title \($0.feature)) \(detailState($0.state))" }
             .joined(separator: ", ")
     }
 

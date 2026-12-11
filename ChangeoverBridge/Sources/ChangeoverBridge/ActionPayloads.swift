@@ -141,6 +141,16 @@ public struct SelectionRequest: Codable, Sendable, Equatable {
     /// made that statement. The app refuses rather than guessing which was
     /// meant.
     public var extrasOnly: Bool
+    /// #0250 — the cut this selection names, as it is written into the file
+    /// name (`Title (Year) {edition-<this>}.mp4`).
+    ///
+    /// Three states, because the app has three things to do: `nil` leaves the
+    /// edition as it is (the disc's own, seeded from the volume label), `""`
+    /// says "explicitly the ordinary release" (`--no-edition`) and any other
+    /// text sets it. On a disc holding several films it applies to the feature
+    /// the request names, which is how two cuts of one film can sit in one
+    /// folder under two file names.
+    public var edition: String?
 
     public init(
         discInsertionID: String? = nil,
@@ -151,8 +161,10 @@ public struct SelectionRequest: Codable, Sendable, Equatable {
         extras: [Extra] = [],
         extrasOnly: Bool = false,
         skipFeatures: [Int] = [],
-        unskipFeatures: [Int] = []
+        unskipFeatures: [Int] = [],
+        edition: String? = nil
     ) {
+        self.edition = edition
         self.discInsertionID = discInsertionID
         self.sessionID = sessionID
         self.movieID = movieID
@@ -167,7 +179,7 @@ public struct SelectionRequest: Codable, Sendable, Equatable {
     /// Whether this request asks for anything at all.
     public var isEmpty: Bool {
         movieID == nil && query == nil && featureTitle == nil && extras.isEmpty && !extrasOnly
-            && skipFeatures.isEmpty && unskipFeatures.isEmpty
+            && skipFeatures.isEmpty && unskipFeatures.isEmpty && edition == nil
     }
 }
 

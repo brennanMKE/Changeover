@@ -136,6 +136,19 @@ nonisolated enum LibraryMatch {
         return false
     }
 
+    /// #0250 — a library answer, narrowed to one cut of the film.
+    ///
+    /// The probe is by `{tmdb-…}` folder, so it answers "does Plex have this
+    /// film". The question a file is judged by is "does Plex have **this
+    /// edition** of it": a folder holding only the Special Edition is not a
+    /// duplicate of the plain cut, and on a disc of two cuts the first job's
+    /// file would otherwise make the second read as already in Plex and be
+    /// dropped. One definition, applied wherever an answer is read.
+    static func narrowed(_ check: LibraryCheck, toEdition edition: String?) -> LibraryCheck {
+        guard case .done(let tmdbID, .present(let entries)) = check else { return check }
+        return holdsEdition(edition, in: entries) ? check : .done(tmdbID: tmdbID, .absent)
+    }
+
     static func lookup(folders: [(name: String, path: String, files: [LibraryFile])]) -> LibraryLookup {
         lookup(foldersWithExtras: folders.map { ($0.name, $0.path, $0.files, []) })
     }

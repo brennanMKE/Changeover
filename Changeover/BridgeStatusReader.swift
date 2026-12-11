@@ -64,13 +64,23 @@ nonisolated enum BridgeStatusReader {
                 hasMoreWork: jobs.discHasMoreWork
             ),
             flow: flowStatus(step: step, phase: phase),
-            scan: scanStatus(scanState, menuState: jobs.menuState),
+            scan: scanStatus(scanState, menuState: jobs.menuState,
+                             selectedTitleIndex: jobs.selectedTitleIndex),
             film: filmStatus(
-                flow.chosenMovie.map { MovieMetadata(from: $0, edition: flow.edition) },
+                flow.chosenMovie.map { MovieMetadata(from: $0, edition: flow.activeEdition) },
                 resolvedBy: flow.resolvedBy,
                 chosenBy: IdentificationSummary.chooser(jobs.identificationStory).rawValue,
                 libraryCheck: flow.libraryCheckForThisEdition
             ),
+            // #0250 — read from `plannedFilms`, the very list the plan is built
+            // from, so `status` cannot describe files the import would not write.
+            films: plannedFilmStatuses(
+                planned: flow.plannedFilms(jobs: jobs),
+                skipped: flow.skippedFilms(jobs: jobs),
+                plan: flow.ripPlan,
+                activeFeature: jobs.selectedTitleIndex,
+                durations: scanDurations(scanState),
+                libraryCheck: { flow.narrowedLibraryCheck(for: $0) }),
             job: jobStatus(jobs),
             // #0243 — the job that finished and was immediately replaced.
             //
@@ -204,12 +214,17 @@ nonisolated enum BridgeStatusReader {
         return false
     }
 
-    static func scanStatus(_ state: ScanState, menuState: MenuState) -> ScanStatus {
+    static func scanStatus(_ state: ScanState, menuState: MenuState,
+                           selectedTitleIndex: Int? = nil) -> ScanStatus {
         switch state {
         case .idle:
-            return ScanStatus(state: ScanStatus.State.idle, menuState: menuState.diagnosticName)
+            return ScanStatus(state: ScanStatus.State.idle,
+                              selectedTitleIndex: selectedTitleIndex,
+                              menuState: menuState.diagnosticName)
         case .scanning:
-            return ScanStatus(state: ScanStatus.State.scanning, menuState: menuState.diagnosticName)
+            return ScanStatus(state: ScanStatus.State.scanning,
+                              selectedTitleIndex: selectedTitleIndex,
+                              menuState: menuState.diagnosticName)
         case .scanned(let result):
             let feature = result.mainFeatureIndex.flatMap { index in
                 result.disc.titles.first { $0.index == index }
@@ -219,12 +234,14 @@ nonisolated enum BridgeStatusReader {
                 titleCount: result.disc.titles.count,
                 mainFeatureIndex: result.mainFeatureIndex,
                 featureDurationSeconds: feature?.durationSeconds,
+                selectedTitleIndex: selectedTitleIndex,
                 warnings: result.warnings,
                 menuState: menuState.diagnosticName
             )
         case .failed(let failure):
             return ScanStatus(
                 state: ScanStatus.State.failed,
+                selectedTitleIndex: selectedTitleIndex,
                 failure: describe(failure),
                 menuState: menuState.diagnosticName
             )
@@ -275,6 +292,59 @@ nonisolated enum BridgeStatusReader {
             chosenBy: chosenBy,
             libraryStatus: describe(libraryCheck)
         )
+    }
+
+    /// #0250 — every planned film, one per feature title, in disc order.
+    ///
+    /// A pure function over plain values, like `filmStatus`: the flow hands in
+    /// what it already derived (`plannedFilms`, the plan, each feature's narrowed
+    /// library answer) and nothing here asks a second time. `nil` when nothing is
+    /// planned, so a bare disc reports no `films` rather than an empty list.
+    static func plannedFilmStatuses(
+        planned: [(feature: Int, metadata: MovieMetadata)],
+        skipped: [(feature: Int, metadata: MovieMetadata)],
+        plan: DiscRipPlan?,
+        activeFeature: Int?,
+        durations: [Int: Int],
+        libraryCheck: (Int) -> LibraryCheck
+    ) -> [PlannedFilmStatus]? {
+        let all = (planned.map { ($0, false) } + skipped.map { ($0, true) })
+            .sorted { $0.0.feature < $1.0.feature }
+        guard !all.isEmpty else { return nil }
+        return all.map { entry, wasSkipped in
+            let metadata = entry.metadata
+            var state = "waiting"
+            if wasSkipped {
+                state = PlannedFilmStatus.skippedState
+            } else if let planned = plan?.entries.first(where: { $0.feature == entry.feature }) {
+                switch planned.state {
+                case .waiting: state = "waiting"
+                case .running: state = "running"
+                case .done: state = "done"
+                case .failed: state = "failed"
+                case .skipped: state = PlannedFilmStatus.skippedState
+                }
+            }
+            return PlannedFilmStatus(
+                featureTitle: entry.feature,
+                durationSeconds: durations[entry.feature],
+                title: metadata.title,
+                year: metadata.year,
+                tmdbID: metadata.tmdbID,
+                edition: metadata.edition,
+                folderName: metadata.folderName,
+                fileName: metadata.fileName,
+                libraryStatus: describe(libraryCheck(entry.feature)),
+                active: entry.feature == activeFeature,
+                state: state
+            )
+        }
+    }
+
+    static func scanDurations(_ state: ScanState) -> [Int: Int] {
+        guard case .scanned(let result) = state else { return [:] }
+        return Dictionary(result.disc.titles.map { ($0.index, $0.durationSeconds) },
+                          uniquingKeysWith: { first, _ in first })
     }
 
     static func describe(_ check: LibraryCheck) -> String {

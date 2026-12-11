@@ -191,7 +191,7 @@ enum JobNotifier {
                 }
             }
             return (
-                "\(metadata.title) (\(metadata.year)) is ready",
+                "\(metadata.displayName) is ready",
                 sentences.joined(separator: " ")
             )
         case .failed(let failure) where failure.reason == .cancelled && discRemovedDuringJob:
@@ -199,7 +199,7 @@ enum JobNotifier {
             // didn't stop because the user asked; the disc it needed was
             // pulled from the drive.
             return (
-                "\(metadata.title) (\(metadata.year)) — disc removed",
+                "\(metadata.displayName) — disc removed",
                 "The disc was removed while the job was running. Nothing new was filed in Plex."
             )
         case .failed(let failure) where failure.reason == .cancelled:
@@ -207,7 +207,7 @@ enum JobNotifier {
             // failure. It only ever ends a job before `organizing`, so
             // nothing new reached Plex, and a failed job is never ejected.
             return (
-                "\(metadata.title) (\(metadata.year)) was cancelled",
+                "\(metadata.displayName) was cancelled",
                 "Changeover stopped the job before it finished. Nothing new was filed in Plex, and the disc is still in the drive."
             )
         case .failed(let failure):

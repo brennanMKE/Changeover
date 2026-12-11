@@ -35,6 +35,25 @@ nonisolated struct FeatureSelection: Equatable, Sendable {
     /// Only ever holds keys that are in `features`.
     private(set) var choices: [Int: Int] = [:]
 
+    /// #0250 — an explicit edition for one feature, overriding the disc's.
+    ///
+    /// **Absent means "use the disc's edition"; a present `""` means "this one
+    /// is explicitly the ordinary release".** The distinction is the whole
+    /// point: the Terminator 2 Extreme disc is labelled for one cut and holds
+    /// two, and the second feature has to be able to say "no edition" even
+    /// though the disc's own default is "Special Edition". Only keys in
+    /// `features` are ever held.
+    private(set) var editions: [Int: String] = [:]
+
+    /// The edition this feature's file will carry: its own override if it has
+    /// one, otherwise the disc's. Normalised, so `""` and whitespace are `nil`.
+    ///
+    /// The one definition — `plannedFilms`, the library check, the status
+    /// projection and the #0172 guard below all read this and nothing else.
+    func effectiveEdition(for feature: Int, discEdition: String?) -> String? {
+        MovieMetadata.normalizedEdition(editions[feature] ?? discEdition)
+    }
+
     /// The feature Start will rip.
     ///
     /// One job at a time is still the rule — `DVDPipeline` encodes one title
@@ -259,6 +278,7 @@ nonisolated struct FeatureSelection: Equatable, Sendable {
         // what a film is, with no second test anywhere for "…but is it really
         // a film?" — the kind is asked once, here.
         choices.removeValue(forKey: feature)
+        editions.removeValue(forKey: feature)
         alreadyChosenElsewhere = nil
         if active == feature { active = lowestChosen }
     }
@@ -384,6 +404,7 @@ nonisolated struct FeatureSelection: Equatable, Sendable {
         guard indices != features else { return }
         features = indices
         choices = choices.filter { indices.contains($0.key) }
+        editions = editions.filter { indices.contains($0.key) }
         // #0182 — and the same rule for what each feature *is*. A kind belongs
         // to the disc it was set on: a slot the scan no longer reports, and a
         // bonus feature whose film the scan no longer reports, are both answers
@@ -404,19 +425,29 @@ nonisolated struct FeatureSelection: Equatable, Sendable {
     /// Choosing makes that feature the one Start rips: the click is the user
     /// saying "this one", and on a disc where nothing is preselected there is
     /// no other event that could mean it.
-    mutating func choose(movieID: Int?, for feature: Int) {
+    ///
+    /// - Parameters:
+    ///   - edition: #0250 — the feature's own edition, written together with
+    ///     the choice or not at all. `nil` leaves the feature's override as it
+    ///     is, `""` records "explicitly no edition", any other text sets it.
+    ///   - discEdition: the disc's edition (`RipFlowController.edition`), which
+    ///     a feature with no override of its own inherits. Needed because
+    ///     whether two features collide depends on the file name each would
+    ///     get, and that is the effective edition, not the override.
+    mutating func choose(movieID: Int?, for feature: Int,
+                         edition: String? = nil, discEdition: String? = nil) {
         guard features.contains(feature) else { return }
         if let movieID {
-            // #0169/#0172 — one film, one feature, and the pick is REFUSED
-            // rather than moved.
+            // #0169/#0172 — one film, one FILE, and the pick is REFUSED rather
+            // than moved.
             //
-            // Two features on a disc are two different films, so the same film
-            // cannot be both. #0169 enforced that by letting the newest pick
-            // win and silently releasing the older feature. That turned out to
-            // be the wrong half of the rule: on 2026-09-30 the app had
-            // correctly placed The Campaign on title 4 and Get Hard on title
-            // 5, the user re-searched title 4 and chose Get Hard, and the app
-            // moved it — leaving title 4 holding a 100-minute film on an
+            // Two features on a disc are normally two different films, so the
+            // same film cannot be both. #0169 enforced that by letting the
+            // newest pick win and silently releasing the older feature. That
+            // turned out to be the wrong half of the rule: on 2026-09-30 the
+            // app had correctly placed The Campaign on title 4 and Get Hard on
+            // title 5, the user re-searched title 4 and chose Get Hard, and the
+            // app moved it — leaving title 4 holding a 100-minute film on an
             // 85-minute title, title 5 suddenly blank, and its search box
             // still showing Get Hard ticked. One click produced three wrong
             // things and reported none of them.
@@ -425,22 +456,88 @@ nonisolated struct FeatureSelection: Equatable, Sendable {
             // `alreadyChosenElsewhere` is what the view reads to explain it.
             // Nothing is destroyed, so the user's next click is a real choice
             // rather than an undo.
-            if let other = choices.first(where: { $0.key != feature && $0.value == movieID })?.key {
-                alreadyChosenElsewhere = Rejection(feature: feature, movieID: movieID, heldBy: other)
+            //
+            // #0250 — the rule is keyed on the FILE, not the film. Two
+            // editions of one film (Terminator 2's Special Edition and
+            // theatrical cut on one disc) are the same tmdb id on two features
+            // and are filed in one folder under two names, which Plex reads as
+            // editions of one movie. The refusal now fires exactly when both
+            // features would be written to the same file name.
+            if let rejection = rejection(ifChoosing: movieID, for: feature,
+                                         edition: edition, discEdition: discEdition) {
+                alreadyChosenElsewhere = rejection
                 return
             }
             alreadyChosenElsewhere = nil
             choices[feature] = movieID
+            if let edition { editions[feature] = edition }
             active = feature
         } else {
             alreadyChosenElsewhere = nil
             choices.removeValue(forKey: feature)
+            // The override belongs to the film it was given for.
+            editions.removeValue(forKey: feature)
             // Clearing the film Start was going to rip falls back to another
             // one the user has already named, rather than to nothing: they
             // have said what that disc holds, and Start should not go dead
             // because they changed their mind about which to do first.
             if active == feature { active = lowestChosen }
         }
+    }
+
+    /// #0250 — whether naming this film (with this edition) for this feature
+    /// would be refused, and why. Does not mutate: `choose` calls it, and so
+    /// does `AgentSelectionPlan`, so the pre-check and the rule are one
+    /// function and cannot drift apart.
+    ///
+    /// Editions are compared folded (`MenuArchive.fold`), the way
+    /// `LibraryMatch.holdsEdition` compares them, so "Collector's Edition" and
+    /// "Collectors Edition" are the same cut.
+    func rejection(ifChoosing movieID: Int, for feature: Int,
+                   edition: String?, discEdition: String?) -> Rejection? {
+        guard features.contains(feature) else { return nil }
+        let wanted: String? = edition != nil
+            ? MovieMetadata.normalizedEdition(edition)
+            : effectiveEdition(for: feature, discEdition: discEdition)
+        let mine = MenuArchive.fold(wanted ?? "")
+        for other in features where other != feature && choices[other] == movieID {
+            let theirs = MenuArchive.fold(effectiveEdition(for: other, discEdition: discEdition) ?? "")
+            if theirs == mine {
+                return Rejection(feature: feature, movieID: movieID, heldBy: other,
+                                 edition: wanted)
+            }
+        }
+        return nil
+    }
+
+    /// #0250 — change the edition of a feature that already has a film.
+    /// Refused (and recorded in `alreadyChosenElsewhere`) when it would make
+    /// two features write the same file. `""` records "no edition".
+    /// - Returns: whether the edition was applied.
+    @discardableResult
+    mutating func setEdition(_ edition: String, for feature: Int, discEdition: String?) -> Bool {
+        guard features.contains(feature) else { return false }
+        if let movieID = choices[feature],
+           let rejection = rejection(ifChoosing: movieID, for: feature,
+                                     edition: edition, discEdition: discEdition) {
+            alreadyChosenElsewhere = rejection
+            return false
+        }
+        alreadyChosenElsewhere = nil
+        editions[feature] = edition
+        return true
+    }
+
+    /// #0250 — whether an earlier runnable feature on this disc holds the same
+    /// film, so both are filed in one folder. The later one must not re-encode
+    /// the disc's shared extras into the same paths.
+    func sharesFolderWithEarlierFeature(_ feature: Int) -> Bool {
+        guard let movieID = choices[feature] else { return false }
+        for earlier in runnableFeatures {
+            if earlier == feature { return false }
+            if choices[earlier] == movieID { return true }
+        }
+        return false
     }
 
     /// #0172 — the last pick refused because that film is on another feature.
@@ -455,6 +552,9 @@ nonisolated struct FeatureSelection: Equatable, Sendable {
         var movieID: Int
         /// The feature that already holds that film.
         var heldBy: Int
+        /// #0250 — the edition both would have been written as, so the
+        /// sentence can say "with the same edition" and name it.
+        var edition: String? = nil
     }
 
     private(set) var alreadyChosenElsewhere: Rejection?

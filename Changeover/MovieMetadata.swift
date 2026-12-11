@@ -69,6 +69,16 @@ nonisolated struct MovieMetadata: Codable, Hashable, Sendable {
             .replacingOccurrences(of: "}", with: ")")
     }
 
+    /// #0250 — how a person names this film in a sentence: `Title (Year)`, and
+    /// `Title (Year) — Edition` when it carries an edition. Two cuts of one
+    /// film are two lines, and without the edition they would read as the same
+    /// line twice.
+    nonisolated var displayName: String {
+        let base = "\(title) (\(year))"
+        guard let edition else { return base }
+        return "\(base) \u{2014} \(edition)"
+    }
+
     /// Plex folder name, e.g. "Blade Runner (1982) {tmdb-78}"
     nonisolated var folderName: String {
         "\(Self.pathSafe(title)) (\(year)) {tmdb-\(tmdbID)}"

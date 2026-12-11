@@ -307,6 +307,11 @@ public enum CLIParse {
         var featureTitle: Int?
         var featureRaw: String?
         var extrasOnly = false
+        /// #0250 — `--edition <name>` / `--no-edition`. Held as the two flags
+        /// they are so that giving both can be refused rather than resolved.
+        var editionName: String?
+        var editionGiven = false
+        var noEdition = false
         /// #0234 — the agent acknowledging whatever the window would ask a
         /// person to confirm before Start.
         var confirm = false
@@ -371,6 +376,21 @@ public enum CLIParse {
 
             case "--confirm":
                 confirm = true
+
+            case "--edition":
+                guard let raw = takeValue("--edition", joined: joined) else { continue }
+                editionGiven = true
+                if raw.trimmingCharacters(in: .whitespaces).isEmpty {
+                    deferredFailure = deferredFailure ?? usage(
+                        "--edition needs a name",
+                        hint: "an empty edition is spelled `--no-edition`; "
+                            + "e.g. `--edition \"Special Edition\"`")
+                } else {
+                    editionName = raw
+                }
+
+            case "--no-edition":
+                noEdition = true
 
             case "--skip":
                 guard let raw = takeValue("--skip", joined: joined) else { continue }
@@ -563,7 +583,9 @@ public enum CLIParse {
             yearRaw: yearRaw,
             confirm: confirm,
             skipFeatures: skipFeatures,
-            unskipFeatures: unskipFeatures
+            unskipFeatures: unskipFeatures,
+            editionGiven: editionGiven,
+            noEdition: noEdition
         ) {
             return .failure(misplaced)
         }
@@ -725,6 +747,15 @@ public enum CLIParse {
             )
 
         case "select":
+            if editionGiven, noEdition {
+                return .failure(
+                    usage(
+                        "--edition and --no-edition contradict each other",
+                        hint: "name the cut with --edition, or say it is the ordinary "
+                            + "release with --no-edition, not both"
+                    )
+                )
+            }
             let request = SelectionRequest(
                 discInsertionID: discID,
                 sessionID: sessionID,
@@ -734,7 +765,8 @@ public enum CLIParse {
                 extras: extras,
                 extrasOnly: extrasOnly,
                 skipFeatures: skipFeatures,
-                unskipFeatures: unskipFeatures
+                unskipFeatures: unskipFeatures,
+                edition: noEdition ? "" : editionName
             )
             guard !request.isEmpty else {
                 // Refused rather than treated as a no-op: a script that built an
@@ -850,7 +882,7 @@ public enum CLIParse {
         "select": [
             "--no-launch", "--session", "--disc", "--movie", "--query",
             "--feature-title", "--extra", "--extra-kind", "--extra-label",
-            "--extras-only", "--skip", "--unskip",
+            "--extras-only", "--skip", "--unskip", "--edition", "--no-edition",
         ],
         "import": ["--no-launch", "--session", "--disc", "--confirm"],
     ]
@@ -871,7 +903,9 @@ public enum CLIParse {
         yearRaw: String? = nil,
         confirm: Bool = false,
         skipFeatures: [Int] = [],
-        unskipFeatures: [Int] = []
+        unskipFeatures: [Int] = [],
+        editionGiven: Bool = false,
+        noEdition: Bool = false
     ) -> CLIErrorPayload? {
         let allowed = accepted[verb] ?? []
         var given: [String] = []
@@ -890,6 +924,8 @@ public enum CLIParse {
         if confirm { given.append("--confirm") }
         if !skipFeatures.isEmpty { given.append("--skip") }
         if !unskipFeatures.isEmpty { given.append("--unskip") }
+        if editionGiven { given.append("--edition") }
+        if noEdition { given.append("--no-edition") }
 
         guard let offender = given.first(where: { !allowed.contains($0) }) else { return nil }
 

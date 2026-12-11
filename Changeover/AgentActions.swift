@@ -221,7 +221,14 @@ enum AgentActions {
             // encode (#0172).
             scannedTitleIndices: scannedTitleIndices(jobs: jobs),
             isRunning: jobs.isRunning,
-            isConfigured: settings.isConfigured
+            isConfigured: settings.isConfigured,
+            // #0250 — the three plain values a refusal can be decided from
+            // without touching anything. Passed here, not defaulted: a seam the
+            // production call does not feed is green in the tests and dead on
+            // the disc.
+            featureSelection: flow.featureSelection,
+            discEdition: flow.edition,
+            currentTitleIndex: jobs.selectedTitleIndex
         )
         guard case .apply(let resolved) = decision else {
             guard case .refuse(let outcome, let reason) = decision else {
@@ -254,6 +261,14 @@ enum AgentActions {
         // of the four things the agent asked for — on a bonus disc, where every
         // interesting title is an extra, that is the likely case rather than the
         // unlikely one.
+        // #0250 — decide → probe → apply. Everything that can refuse is above
+        // this line or in the probe below, and nothing has been touched yet: a
+        // refused `select` leaves the current feature, the choices, the extras
+        // and the Start gate exactly as they were. (The first version moved
+        // `jobs.selectedTitleIndex` and only then discovered the film could not
+        // be found, which flipped the gate from `runtimeMismatchUnconfirmed` to
+        // `ready` for a plan nobody asked for.)
+        var nominalTitle: Int?
         if resolved.extrasOnly {
             guard let nominal = nominalFeature(for: resolved, jobs: jobs) else {
                 return refusal(
@@ -266,65 +281,54 @@ enum AgentActions {
                     sessionsAttached: sessionsAttached
                 )
             }
-            if jobs.selectedTitleIndex != nominal {
-                jobs.selectTitle(nominal, settings: settings)
-            }
-        } else if let feature = resolved.featureTitle, jobs.selectedTitleIndex != feature {
-            // The feature first: `selectTitle` recomputes the audio preselection
-            // and drops the new feature from the extras set, so an extra ticked
-            // before it would be silently un-ticked. Order matters and this is
-            // the order the window's own flow uses.
-            jobs.selectTitle(feature, settings: settings)
+            nominalTitle = nominal
         }
 
-        // Then the film. `search.select` resolves the movie out of the results the
-        // app is holding, which is why an id it has never seen needs a `--query`:
-        // `TMDBMovie` carries the release date, `TMDBMovieDetails` does not, and a
-        // Plex folder with the wrong year is a folder Plex reads as a different
-        // film. Rather than invent a year, the app goes and searches.
-        // #0223 — a multi-feature disc's film belongs to one feature's block.
+        // The film, resolved but not yet applied. `search.select` resolves the
+        // movie out of the results the app is holding, which is why an id it has
+        // never seen needs a `--query`: `TMDBMovie` carries the release date,
+        // `TMDBMovieDetails` does not, and a Plex folder with the wrong year is a
+        // folder Plex reads as a different film. Rather than invent a year, the
+        // app goes and searches — and holds the answer in a local until apply.
         //
-        // The Start gate on such a disc reads `featureSelection.choices`, which
-        // nothing in the CLI could set: `select --feature-title 1` moved
-        // `jobs.selectedTitleIndex` and the mirrored singular selection, so the
-        // gate went on refusing `noFeatureChosen` — "name at least one of them"
-        // — with no way for an agent to name one. Reported on 12 Monkeys, which
-        // was not really a double feature (#0222), but Uncle Buck / The Great
-        // Outdoors genuinely is and would block the same way.
-        //
-        // Setting `choices` alone would have been worse than the bug. The plan
-        // is built by `plannedFilms`, which reads each film from **that
-        // feature's own search model** and requires the model to hold a
-        // selected movie whose id agrees with the choice. A choice with no
-        // model behind it passes the gate and then plans nothing: a disc that
-        // starts and imports no films. So this does what the window does —
-        // search inside the feature's own box, then record the pick — rather
-        // than reaching for the state the gate happens to read.
-        if resolved.extrasOnly == false,
-           flow.featureSelection.isMultiFeature,
-           let movieID = resolved.movieID,
-           let feature = resolved.featureTitle ?? jobs.selectedTitleIndex {
-            guard let model = flow.featureSearch(feature) else {
-                return refusal(
-                    verb: BridgeRequest.Action.select,
-                    outcome: ActionOutcome.refusedUnknownTitle,
-                    detail: "title \(feature) is not one of this disc's features. "
-                        + "`status --json` lists them under flow; name one of those with "
-                        + "--feature-title.",
-                    sessionsAttached: sessionsAttached
-                )
+        // #0223 — on a multi-feature disc the film belongs to one feature's
+        // block, searched in that feature's own model, because the Start gate
+        // reads `featureSelection.choices` and `plannedFilms` reads each film
+        // from its own model. Setting `choices` alone would pass the gate and
+        // plan nothing.
+        let isMulti = flow.featureSelection.isMultiFeature
+        let filmFeature = resolved.featureTitle ?? jobs.selectedTitleIndex
+        var probed: (query: String, results: [TMDBMovie])?
+        if resolved.extrasOnly == false, let movieID = resolved.movieID {
+            let model: MovieSearchViewModel
+            if isMulti {
+                guard let feature = filmFeature, let featureModel = flow.featureSearch(feature) else {
+                    return refusal(
+                        verb: BridgeRequest.Action.select,
+                        outcome: ActionOutcome.refusedUnknownTitle,
+                        detail: "title \(filmFeature.map(String.init) ?? "?") is not one of this "
+                            + "disc's features. `status --json` lists them under flow; name one of "
+                            + "those with --feature-title.",
+                        sessionsAttached: sessionsAttached
+                    )
+                }
+                model = featureModel
+            } else {
+                model = flow.search
             }
-            // The feature's own box, not the shared one. Each block searches
-            // separately, and a film resolved in one is not in another's results.
             if model.results.contains(where: { $0.id == movieID }) == false {
                 guard let query = resolved.query else {
                     return refusal(
                         verb: BridgeRequest.Action.select,
                         outcome: ActionOutcome.refusedMovieNotFound,
-                        detail: "tmdb-\(movieID) is not among the results held for feature "
-                            + "\(feature), and no --query was given to find it. On a disc with "
-                            + "several films each feature searches separately, so add "
-                            + "`--query \"<title>\"`.",
+                        detail: isMulti
+                            ? "tmdb-\(movieID) is not among the results held for feature "
+                                + "\(filmFeature ?? 0), and no --query was given to find it. On a "
+                                + "disc with several films each feature searches separately, so add "
+                                + "`--query \"<title>\"`."
+                            : "tmdb-\(movieID) is not among the results Changeover is holding, "
+                                + "and no --query was given to find it. Add "
+                                + "`--query \"<title>\"` so the app can search for it.",
                         sessionsAttached: sessionsAttached
                     )
                 }
@@ -339,51 +343,56 @@ enum AgentActions {
                         sessionsAttached: sessionsAttached
                     )
                 }
-                model.present(query: query, results: results)
+                probed = (query, results)
             }
-            // The same call the window's results row makes, so the choice, the
-            // model and the gate cannot disagree.
-            // #0242 — say it was an agent. `selectFeature` reaches `select`
-            // through `applyActiveFeature`, whose default is `.user`, so an
-            // agent's pick on a double feature was recorded as a person's.
-            flow.selectFeature(movieID: movieID, feature: feature, jobs: jobs,
-                               settings: settings, origin: .agent,
-                               askedFor: request.query)
-            guard flow.featureSelection.movieID(for: feature) == movieID else {
-                return refusal(
-                    verb: BridgeRequest.Action.select,
-                    outcome: ActionOutcome.refusedMovieNotFound,
-                    detail: "tmdb-\(movieID) is already chosen for another feature on this disc. "
-                        + "#0172 refuses to move a film between features rather than stealing it; "
-                        + "clear the other one first if that is what you meant.",
-                    sessionsAttached: sessionsAttached
-                )
+        }
+
+        // --- Apply. From here on nothing refuses except the last-resort guard. ---
+
+        if let nominal = nominalTitle {
+            if jobs.selectedTitleIndex != nominal {
+                jobs.selectTitle(nominal, settings: settings)
             }
-        } else if let movieID = resolved.movieID {
-            if flow.search.results.contains(where: { $0.id == movieID }) == false {
-                guard let query = resolved.query else {
+        } else if let feature = resolved.featureTitle, jobs.selectedTitleIndex != feature {
+            // The feature first: `selectTitle` recomputes the audio preselection
+            // and drops the new feature from the extras set, so an extra ticked
+            // before it would be silently un-ticked. Order matters and this is
+            // the order the window's own flow uses.
+            jobs.selectTitle(feature, settings: settings)
+        }
+
+        if resolved.extrasOnly == false, isMulti, let feature = filmFeature {
+            if let movieID = resolved.movieID, let model = flow.featureSearch(feature) {
+                if let probed { model.present(query: probed.query, results: probed.results) }
+                // The same call the window's results row makes, so the choice,
+                // the model and the gate cannot disagree.
+                // #0242 — say it was an agent. `selectFeature` reaches `select`
+                // through `applyActiveFeature`, whose default is `.user`, so an
+                // agent's pick on a double feature was recorded as a person's.
+                flow.selectFeature(movieID: movieID, feature: feature, jobs: jobs,
+                                   settings: settings, origin: .agent,
+                                   askedFor: request.query, edition: resolved.edition)
+                // Last resort. `AgentSelectionPlan` has already refused every
+                // collision it can see, so this is unreachable unless the two
+                // disagree — and then it says so rather than reporting success.
+                guard flow.featureSelection.movieID(for: feature) == movieID else {
                     return refusal(
                         verb: BridgeRequest.Action.select,
                         outcome: ActionOutcome.refusedMovieNotFound,
-                        detail: "tmdb-\(movieID) is not among the results Changeover is holding, "
-                            + "and no --query was given to find it. Add "
-                            + "`--query \"<title>\"` so the app can search for it.",
+                        detail: "tmdb-\(movieID) could not be chosen for title \(feature): it is "
+                            + "already chosen for another feature with the same edition.",
                         sessionsAttached: sessionsAttached
                     )
                 }
-                let results = await flow.search.probe(query, apiKey: settings.tmdbAPIKey)
-                guard results.contains(where: { $0.id == movieID }) else {
-                    return refusal(
-                        verb: BridgeRequest.Action.select,
-                        outcome: ActionOutcome.refusedMovieNotFound,
-                        detail: "searching TMDB for \"\(query)\" returned "
-                            + "\(results.isEmpty ? "nothing" : "\(results.count) film(s)")"
-                            + ", none of them tmdb-\(movieID). Nothing was selected.",
-                        sessionsAttached: sessionsAttached
-                    )
-                }
-                flow.search.present(query: query, results: results)
+            } else if let edition = resolved.edition {
+                // An edition for a feature that already has its film.
+                flow.setFeatureEdition(edition, feature: feature, jobs: jobs,
+                                       settings: settings, origin: .agent)
             }
+        } else if resolved.extrasOnly == false, let movieID = resolved.movieID {
+            if let probed { flow.search.present(query: probed.query, results: probed.results) }
+            // #0250 — a single-feature disc has one edition, the disc's own.
+            if let edition = resolved.edition { flow.edition = edition }
             // #0200 — `origin: .agent`. The default is `.user`, which made the
             // app's own evidence panel tell the person at the machine "You chose
             // X" about a film an agent picked over the bridge.
@@ -393,6 +402,8 @@ enum AgentActions {
                 // `search.query` holds: a film already among the app's results
                 // needs no search, so the box still shows the label's wording.
                 askedFor: resolved.query)
+        } else if let edition = resolved.edition, !isMulti {
+            flow.edition = edition
         }
 
         // Then the extras. The tick goes through `toggleExtra`, which refuses the
@@ -490,24 +501,6 @@ enum AgentActions {
                                    settings: settings, origin: .agent)
             unskipped.append(feature)
         }
-        // A title that is not a feature on this disc is refused rather than
-        // ignored. Silently accepting it would report success for a skip that
-        // never happened, and the film would then import.
-        let unknownSkips = (request.skipFeatures + request.unskipFeatures)
-            .filter { !flow.featureSelection.features.contains($0) }
-        if !unknownSkips.isEmpty {
-            let names = unknownSkips.map(String.init).joined(separator: ", ")
-            let features = flow.featureSelection.features.map(String.init).joined(separator: ", ")
-            return refusal(
-                verb: BridgeRequest.Action.select,
-                outcome: ActionOutcome.refusedUnknownTitle,
-                detail: "title(s) \(names) are not features on this disc. "
-                    + "The features are \(features.isEmpty ? "none — this disc holds one film" : features). "
-                    + "Nothing was skipped.",
-                sessionsAttached: sessionsAttached
-            )
-        }
-
         // Reported back from the resolved plan rather than from the request, so an
         // agent reads what the app will actually do — including the folder a label
         // was derived into, which it did not name.
@@ -775,7 +768,7 @@ enum AgentActions {
         }
         // Built the same way `currentFilm` builds it, so the folder named in
         // this refusal is the folder the app would actually write.
-        let folder = MovieMetadata(from: movie, edition: flow.edition).folderName
+        let folder = MovieMetadata(from: movie, edition: flow.activeEdition).folderName
         switch flow.libraryCheck {
         case .idle, .checking:
             return "the library check for tmdb-\(movie.id) did not finish, so whether "
@@ -875,7 +868,7 @@ enum AgentActions {
     /// reply that nothing had chosen it.
     private static func currentFilm(jobs: JobController, flow: RipFlowController) -> FilmStatus? {
         BridgeStatusReader.filmStatus(
-            flow.chosenMovie.map { MovieMetadata(from: $0, edition: flow.edition) },
+            flow.chosenMovie.map { MovieMetadata(from: $0, edition: flow.activeEdition) },
             resolvedBy: flow.resolvedBy,
             chosenBy: IdentificationSummary.chooser(jobs.identificationStory).rawValue,
             libraryCheck: flow.libraryCheckForThisEdition
