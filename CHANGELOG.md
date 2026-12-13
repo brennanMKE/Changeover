@@ -5,6 +5,13 @@ section under `## X.Y.Z` into the Sparkle release notes and into
 `website/changelog.html`, so the wording here is what users read in the update
 dialog.
 
+## 0.1.4
+
+A disc you want out now comes out.
+
+- **Fixed:** Changeover could refuse to let a disc out for up to twenty minutes after it went in, even while it sat waiting for you to choose a film. The eject key, Finder and `diskutil` now always work, except for the first minute after a disc goes in while the screen is locked, which is what keeps the Mac from throwing that disc straight back out.
+- **Fixed:** an import that finished soon after its disc went in could fail to eject the disc on its own.
+
 ## 0.1.3
 
 Discs with more than one film, extras filed with their film, and a command line for agents.
