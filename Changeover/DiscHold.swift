@@ -22,8 +22,9 @@ import Foundation
 ///   probe that proved this matched every disk; a shipped app must not.
 /// - **A reason, or no hold.** `DiscHoldPolicy` decides, and a hold with no
 ///   reason releases immediately.
-/// - **An idle limit.** A disc nobody is working on frees itself after twenty
-///   minutes without anyone needing to reach the machine.
+/// - **A one-minute limit.** Only `loginwindow`'s single eject at insertion
+///   is worth refusing; `JobController` releases the hold once
+///   `DiscHoldPolicy.insertionGrace` has passed, so every later eject wins.
 /// - **The user always wins.** Pressing Eject clears the hold before the
 ///   eject is attempted, so the app never argues with a person at the drive.
 /// - **Released on teardown.** `release()` is idempotent and is called from

@@ -871,6 +871,10 @@ final class JobController {
                 // #0052 review: marked before ejecting, so the removal this
                 // eject causes is never mistaken for the disc being pulled.
                 job.beginAutomaticEject()
+                // #0152 — the app votes against ejects of a disc it holds,
+                // and DiskArbitration does not exempt the voter. Same rule
+                // as `ejectDisc()`: let go before asking the drive to.
+                self?.releaseDiscHold()
                 let outcome = await ejectVolume(url)
                 // Kept, not just acted on: the notification has to say
                 // whether the disc came out, and only this knows.
@@ -1238,6 +1242,15 @@ final class JobController {
         let hold = DiscHold(bsdName: bsd)
         hold.hold(reason: .awaitingWork)
         discHold = hold
+        // 2026-12-13 — let go once loginwindow's one eject is long past.
+        // The policy check in the callback already stops refusing at the
+        // limit; releasing here also drops the registration, so nothing
+        // reports a hold that is no longer refusing anything.
+        Task { @MainActor [weak self, weak hold] in
+            try? await Task.sleep(for: DiscHoldPolicy.insertionGrace)
+            guard let self, let hold, self.discHold === hold else { return }
+            self.releaseDiscHold()
+        }
     }
 
     /// Stop holding, whatever the reason was. Safe to call when nothing is

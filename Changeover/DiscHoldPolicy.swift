@@ -29,13 +29,20 @@ nonisolated enum DiscHoldPolicy {
         case inUse
     }
 
-    /// The longest a disc may be held with nothing happening to it.
+    /// How long after insertion an unmounted disc is held.
     ///
-    /// A held disc that is not being worked on is a drive nobody can open.
-    /// Twenty minutes is long enough to survive a slow scan, a TMDB outage or
-    /// a person walking away mid-decision, and short enough that a forgotten
-    /// disc frees itself before anybody drives to the machine.
-    static let idleHoldLimit: Duration = .seconds(20 * 60)
+    /// `loginwindow` ejects a disc it refused to mount **once**, within
+    /// milliseconds of the mount-approval dissent (see
+    /// `docs/eject-and-the-locked-screen.md`: dissent at .485, `DADiskEject`
+    /// at .488). It never comes back for a second try. So the only eject
+    /// worth refusing is that first one; every eject after it is a person
+    /// at the drive, `diskutil`, or this app itself.
+    ///
+    /// This used to be twenty minutes, and it refused Brennan's own ejects on
+    /// joe while the app sat idle on the Choosing screen (2026-12-13). A
+    /// minute covers the loginwindow eject with a wide margin and nothing
+    /// else.
+    static let insertionGrace: Duration = .seconds(60)
 
     /// Whether to keep refusing ejects of this disk.
     ///
@@ -62,7 +69,7 @@ nonisolated enum DiscHoldPolicy {
             // eject mid-scan is how a half-written file happens.
             return true
         case .awaitingWork:
-            return heldFor < idleHoldLimit
+            return heldFor < insertionGrace
         }
     }
 
@@ -73,7 +80,7 @@ nonisolated enum DiscHoldPolicy {
     static func dissentMessage(reason: Reason) -> String {
         switch reason {
         case .inUse:        return "Changeover is reading this disc"
-        case .awaitingWork: return "Changeover is holding this disc to work on it"
+        case .awaitingWork: return "Changeover is holding this disc for a moment after insertion"
         }
     }
 }

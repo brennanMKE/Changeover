@@ -19,7 +19,7 @@ import Testing
     /// The case the feature exists for: seen, not yet worked on, held.
     @Test func aDiscAwaitingWorkIsHeld() {
         #expect(DiscHoldPolicy.shouldHold(
-            reason: .awaitingWork, heldFor: .seconds(30),
+            reason: .awaitingWork, heldFor: .seconds(1),
             userAskedToEject: false, appIsQuitting: false))
     }
 
@@ -53,17 +53,24 @@ import Testing
     @Test func anIdleDiscIsReleasedAfterTheLimit() {
         #expect(!DiscHoldPolicy.shouldHold(
             reason: .awaitingWork,
-            heldFor: DiscHoldPolicy.idleHoldLimit + .seconds(1),
+            heldFor: DiscHoldPolicy.insertionGrace + .seconds(1),
             userAskedToEject: false, appIsQuitting: false))
+    }
+
+    /// loginwindow ejects once, milliseconds after insertion. A hold long
+    /// enough to outlast an idle Choosing screen refuses the person at the
+    /// drive instead (joe, 2026-12-13). Pinned so it cannot creep back up.
+    @Test func theHoldOnlyCoversLoginwindowsOneEject() {
+        #expect(DiscHoldPolicy.insertionGrace <= .seconds(120))
     }
 
     /// The boundary, pinned so a refactor cannot quietly widen it.
     @Test func exactlyTheIdleLimitIsAlreadyTooLong() {
         #expect(!DiscHoldPolicy.shouldHold(
-            reason: .awaitingWork, heldFor: DiscHoldPolicy.idleHoldLimit,
+            reason: .awaitingWork, heldFor: DiscHoldPolicy.insertionGrace,
             userAskedToEject: false, appIsQuitting: false))
         #expect(DiscHoldPolicy.shouldHold(
-            reason: .awaitingWork, heldFor: DiscHoldPolicy.idleHoldLimit - .seconds(1),
+            reason: .awaitingWork, heldFor: DiscHoldPolicy.insertionGrace - .seconds(1),
             userAskedToEject: false, appIsQuitting: false))
     }
 
