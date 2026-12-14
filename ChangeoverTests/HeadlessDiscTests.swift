@@ -20,7 +20,7 @@ import Testing
     @Test func aDiscAwaitingWorkIsHeld() {
         #expect(DiscHoldPolicy.shouldHold(
             reason: .awaitingWork, heldFor: .seconds(1),
-            userAskedToEject: false, appIsQuitting: false))
+            userAskedToEject: false, appIsQuitting: false, screenIsLocked: true))
     }
 
     /// A disc being read is held for as long as the read takes — an eject
@@ -28,7 +28,7 @@ import Testing
     @Test func aDiscBeingReadIsHeldIndefinitely() {
         #expect(DiscHoldPolicy.shouldHold(
             reason: .inUse, heldFor: .seconds(6 * 60 * 60),
-            userAskedToEject: false, appIsQuitting: false))
+            userAskedToEject: false, appIsQuitting: false, screenIsLocked: true))
     }
 
     /// The most important rule in the file. One thing is worse than a disc
@@ -37,7 +37,7 @@ import Testing
         for reason in [DiscHoldPolicy.Reason.awaitingWork, .inUse] {
             #expect(!DiscHoldPolicy.shouldHold(
                 reason: reason, heldFor: .seconds(10),
-                userAskedToEject: true, appIsQuitting: false),
+                userAskedToEject: true, appIsQuitting: false, screenIsLocked: true),
                 "a person at the drive outranks every reason to hold")
         }
     }
@@ -46,7 +46,7 @@ import Testing
     @Test func quittingReleasesEvenMidRead() {
         #expect(!DiscHoldPolicy.shouldHold(
             reason: .inUse, heldFor: .seconds(10),
-            userAskedToEject: false, appIsQuitting: true))
+            userAskedToEject: false, appIsQuitting: true, screenIsLocked: true))
     }
 
     /// A forgotten disc frees itself, so nobody has to drive to the machine.
@@ -54,7 +54,7 @@ import Testing
         #expect(!DiscHoldPolicy.shouldHold(
             reason: .awaitingWork,
             heldFor: DiscHoldPolicy.insertionGrace + .seconds(1),
-            userAskedToEject: false, appIsQuitting: false))
+            userAskedToEject: false, appIsQuitting: false, screenIsLocked: true))
     }
 
     /// loginwindow ejects once, milliseconds after insertion. A hold long
@@ -64,21 +64,33 @@ import Testing
         #expect(DiscHoldPolicy.insertionGrace <= .seconds(120))
     }
 
+    /// The bug from joe, 2026-12-14: pressing Eject unmounts first, the app
+    /// saw an unmounted disc and held it against that same eject. With the
+    /// screen unlocked a person is at the machine and nothing is ever held.
+    @Test func anUnlockedScreenNeverHolds() {
+        for reason in [DiscHoldPolicy.Reason.awaitingWork, .inUse] {
+            #expect(!DiscHoldPolicy.shouldHold(
+                reason: reason, heldFor: .seconds(1),
+                userAskedToEject: false, appIsQuitting: false,
+                screenIsLocked: false))
+        }
+    }
+
     /// The boundary, pinned so a refactor cannot quietly widen it.
     @Test func exactlyTheIdleLimitIsAlreadyTooLong() {
         #expect(!DiscHoldPolicy.shouldHold(
             reason: .awaitingWork, heldFor: DiscHoldPolicy.insertionGrace,
-            userAskedToEject: false, appIsQuitting: false))
+            userAskedToEject: false, appIsQuitting: false, screenIsLocked: true))
         #expect(DiscHoldPolicy.shouldHold(
             reason: .awaitingWork, heldFor: DiscHoldPolicy.insertionGrace - .seconds(1),
-            userAskedToEject: false, appIsQuitting: false))
+            userAskedToEject: false, appIsQuitting: false, screenIsLocked: true))
     }
 
     /// No reason, no hold — the default state of every disk on the machine.
     @Test func noReasonMeansNoHold() {
         #expect(!DiscHoldPolicy.shouldHold(
             reason: nil, heldFor: .seconds(0),
-            userAskedToEject: false, appIsQuitting: false))
+            userAskedToEject: false, appIsQuitting: false, screenIsLocked: true))
     }
 
     /// A refused eject has to say who refused it, or a drive that will not

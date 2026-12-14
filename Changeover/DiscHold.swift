@@ -73,7 +73,8 @@ final class DiscHold {
                     reason: reason,
                     heldFor: since.duration(to: now),
                     userAskedToEject: false,
-                    appIsQuitting: false
+                    appIsQuitting: false,
+                    screenIsLocked: DiscHoldPolicy.screenIsLockedNow()
                 ) ? reason : nil
             }
         }

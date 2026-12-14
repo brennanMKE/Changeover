@@ -1239,6 +1239,10 @@ final class JobController {
         discHold?.release()
         discHold = nil
         guard !disc.isMounted, let bsd = disc.deviceNode else { return }
+        // 2026-12-14 — unmounted is not the same as locked. Pressing Eject
+        // unmounts first, and holding the disc in that gap refused the eject
+        // the user had just asked for. Only a locked screen ejects on its own.
+        guard DiscHoldPolicy.screenIsLockedNow() else { return }
         let hold = DiscHold(bsdName: bsd)
         hold.hold(reason: .awaitingWork)
         discHold = hold

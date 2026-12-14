@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 
 /// When Changeover may refuse to let go of a disc, and when it must stop.
@@ -55,14 +56,22 @@ nonisolated enum DiscHoldPolicy {
     ///   - appIsQuitting: teardown. Never hold through a quit — the hold dies
     ///     with the process anyway, and holding during teardown only risks a
     ///     disk stuck mid-transaction.
+    ///   - screenIsLocked: read at the moment of the eject. `loginwindow`
+    ///     ejects a disc by itself only while the screen is locked; with it
+    ///     unlocked, every eject is a person at the machine and always wins.
+    ///     An unmounted disc is not proof of a locked insertion: pressing
+    ///     Eject unmounts first and ejects second, and in that gap the app
+    ///     saw an unmounted disc, held it, and refused the very eject that
+    ///     unmounted it (joe, 2026-12-14 00:39:50, 0.1.4).
     static func shouldHold(
         reason: Reason?,
         heldFor: Duration,
         userAskedToEject: Bool,
-        appIsQuitting: Bool
+        appIsQuitting: Bool,
+        screenIsLocked: Bool
     ) -> Bool {
         guard let reason else { return false }
-        guard !userAskedToEject, !appIsQuitting else { return false }
+        guard !userAskedToEject, !appIsQuitting, screenIsLocked else { return false }
         switch reason {
         case .inUse:
             // A disc being read is held for as long as the read takes. An
@@ -82,5 +91,15 @@ nonisolated enum DiscHoldPolicy {
         case .inUse:        return "Changeover is reading this disc"
         case .awaitingWork: return "Changeover is holding this disc for a moment after insertion"
         }
+    }
+
+    /// Whether the console session's screen is locked right now.
+    ///
+    /// Safe off the main thread; the eject callback runs on DiskArbitration's
+    /// queue. Anything unreadable counts as unlocked, so the failure mode is
+    /// "the user's eject wins", never "the drive will not open".
+    static func screenIsLockedNow() -> Bool {
+        guard let info = CGSessionCopyCurrentDictionary() as? [String: Any] else { return false }
+        return (info["CGSSessionScreenIsLocked"] as? Bool) ?? false
     }
 }
