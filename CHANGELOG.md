@@ -5,6 +5,10 @@ section under `## X.Y.Z` into the Sparkle release notes and into
 `website/changelog.html`, so the wording here is what users read in the update
 dialog.
 
+## 0.1.5
+
+- **Fixed:** pressing Eject could still be refused in 0.1.4. Changeover now holds a disc only while the Mac's screen is locked, which is the only time macOS throws a disc out by itself. With the screen unlocked, it never blocks an eject.
+
 ## 0.1.4
 
 A disc you want out now comes out.
