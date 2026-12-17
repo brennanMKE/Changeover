@@ -40,13 +40,13 @@ appcast.write_text(text)
 # index.html: the download button points at this DMG.
 index = site / "index.html"
 page = index.read_text()
-block = (
-    "<!-- LATEST: updated by scripts/update-website.sh -->\n"
-    f'                <a class="download" href="downloads/Changeover-{version}.dmg">Download Changeover {version}</a>\n'
-    '                <span class="fineprint">Free and open source. Requires macOS 26 and a Plex Media Server.</span>\n'
-    "                <!-- /LATEST -->"
-)
-page = re.sub(r"<!-- LATEST:.*?<!-- /LATEST -->", block, page, flags=re.S)
+# The button and its caption carry the version. Fail loudly if the markup moves:
+# 0.1.5's release found the old LATEST markers gone and this step silently did
+# nothing, leaving the button on 0.1.3.
+page, n_href = re.subn(r'(id="download" href="downloads/Changeover-)[0-9.]+(\.dmg")', rf"\g<1>{version}\g<2>", page)
+page, n_meta = re.subn(r'(id="download-meta">Version )[0-9.]+', rf"\g<1>{version}", page)
+if n_href != 1 or n_meta != 1:
+    sys.exit(f"index.html: download button not found (href {n_href}, meta {n_meta}); update it by hand")
 index.write_text(page)
 
 # changelog.html from CHANGELOG.md.
