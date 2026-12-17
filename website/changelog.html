@@ -27,6 +27,12 @@
 
     <main class="wrap prose">
         <h1>Changelog</h1>
+        <h2 id="v0-1-5">Changeover 0.1.5</h2>
+        <p>A disc you want out now comes out.</p>
+        <ul>
+            <li><strong>Fixed:</strong> Changeover could refuse to eject a disc, sometimes for up to twenty minutes, even while it sat waiting for you to choose a film. It now holds a disc only while the Mac's screen is locked, which is the only time macOS throws a disc out by itself. With the screen unlocked, the eject key, Finder and `diskutil` always work.</li>
+            <li><strong>Fixed:</strong> an import that finished soon after its disc went in could fail to eject the disc on its own.</li>
+        </ul>
         <h2 id="v0-1-3">Changeover 0.1.3</h2>
         <p>Discs with more than one film, extras filed with their film, and a command line for agents.</p>
         <ul>
