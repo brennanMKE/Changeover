@@ -7,13 +7,9 @@ dialog.
 
 ## 0.1.5
 
-- **Fixed:** pressing Eject could still be refused in 0.1.4. Changeover now holds a disc only while the Mac's screen is locked, which is the only time macOS throws a disc out by itself. With the screen unlocked, it never blocks an eject.
-
-## 0.1.4
-
 A disc you want out now comes out.
 
-- **Fixed:** Changeover could refuse to let a disc out for up to twenty minutes after it went in, even while it sat waiting for you to choose a film. The eject key, Finder and `diskutil` now always work, except for the first minute after a disc goes in while the screen is locked, which is what keeps the Mac from throwing that disc straight back out.
+- **Fixed:** Changeover could refuse to eject a disc, sometimes for up to twenty minutes, even while it sat waiting for you to choose a film. It now holds a disc only while the Mac's screen is locked, which is the only time macOS throws a disc out by itself. With the screen unlocked, the eject key, Finder and `diskutil` always work.
 - **Fixed:** an import that finished soon after its disc went in could fail to eject the disc on its own.
 
 ## 0.1.3
